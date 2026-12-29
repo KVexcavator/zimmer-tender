@@ -1,0 +1,11 @@
+{
+  "identities": [
+    {
+      "name": "zimmer-tender",
+      "credentials": [
+        { "accessKey": "zimmer_access", "secretKey": "zimmer_secret" }
+      ],
+      "actions": ["Admin", "Read", "Write"]
+    }
+  ]
+}

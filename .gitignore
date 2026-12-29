@@ -1,0 +1,7 @@
+target/
+node_modules/
+.env
+backend/.sqlx/
+frontend/dist/
+*.log
+infra/s3.json

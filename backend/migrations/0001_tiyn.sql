@@ -1,0 +1,1 @@
+CREATE DOMAIN tiyn AS bigint CHECK (VALUE >= 0);
