@@ -1,0 +1,556 @@
+use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier, password_hash::SaltString};
+use axum::{
+    Json,
+    extract::State,
+    http::{HeaderMap, StatusCode, header::SET_COOKIE},
+    response::{IntoResponse, Response},
+};
+use jsonwebtoken::{DecodingKey, EncodingKey, Header, Validation, decode, encode};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use sqlx::Row;
+use uuid::Uuid;
+
+use crate::AppState;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Claims {
+    pub sub: i64,
+    pub role: String,
+    pub exp: usize,
+    pub iat: usize,
+}
+
+#[derive(Deserialize)]
+pub struct Credentials {
+    pub email: String,
+    pub password: String,
+}
+
+#[derive(Deserialize)]
+pub struct RegisterRequest {
+    pub email: String,
+    pub password: String,
+    pub full_name: String,
+    pub company_name: String,
+    pub bin: String,
+}
+
+#[derive(Deserialize)]
+pub struct PasswordRequest {
+    pub password: String,
+}
+
+fn now_secs() -> usize {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as usize
+}
+
+fn access_token(
+    state: &AppState,
+    user_id: i64,
+    role: &str,
+) -> Result<String, jsonwebtoken::errors::Error> {
+    let now = now_secs();
+    let key = EncodingKey::from_secret(state.jwt_secret.as_bytes()).map_err(|_| {
+        jsonwebtoken::errors::Error::from(jsonwebtoken::errors::ErrorKind::InvalidKeyFormat)
+    })?;
+    encode(
+        &Header::default(),
+        &Claims {
+            sub: user_id,
+            role: role.to_string(),
+            exp: now + 15 * 60,
+            iat: now,
+        },
+        &key,
+    )
+}
+
+pub(crate) fn claims(headers: &HeaderMap, state: &AppState) -> Option<Claims> {
+    let value = headers.get("authorization")?.to_str().ok()?;
+    let token = value.strip_prefix("Bearer ")?;
+    let key = DecodingKey::from_secret(state.jwt_secret.as_bytes()).ok()?;
+    decode::<Claims>(token, &key, &Validation::default())
+        .ok()
+        .map(|data| data.claims)
+}
+
+pub fn hash_password(password: &str) -> Result<String, String> {
+    if password.len() < 8 {
+        return Err("password must be at least 8 characters".into());
+    }
+    let salt = SaltString::generate(&mut rand_core::OsRng);
+    Ok(Argon2::default()
+        .hash_password(password.as_bytes(), &salt)
+        .map_err(|e| e.to_string())?
+        .to_string())
+}
+
+fn verify_password(password: &str, hash: &str) -> bool {
+    let parsed = match PasswordHash::new(hash) {
+        Ok(v) => v,
+        Err(_) => return false,
+    };
+    Argon2::default()
+        .verify_password(password.as_bytes(), &parsed)
+        .is_ok()
+}
+
+fn refresh_hash(token: &str) -> String {
+    hex::encode(Sha256::digest(token.as_bytes()))
+}
+
+fn refresh_cookie(state: &AppState, token: &str) -> String {
+    let secure = if state.cookie_secure { "; Secure" } else { "" };
+    format!(
+        "refresh_token={token}; HttpOnly; SameSite=Strict; Path=/api/auth; Max-Age={};{}",
+        7 * 24 * 60 * 60,
+        secure.trim_start()
+    )
+}
+
+pub(crate) fn ip(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get("x-real-ip")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned)
+}
+
+async fn audit(
+    state: &AppState,
+    actor: Option<i64>,
+    action: &str,
+    ip: Option<&str>,
+    details: serde_json::Value,
+) {
+    if let Ok(mut conn) = state.pool.acquire().await {
+        let _ = crate::audit::record(&mut conn, actor, action, "auth", None, ip, details).await;
+    }
+}
+
+pub async fn register(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<RegisterRequest>,
+) -> Result<Response, (StatusCode, Json<serde_json::Value>)> {
+    if body.password.len() < 8 {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(
+                serde_json::json!({"code":"VALIDATION_ERROR","message":"password must be at least 8 characters"}),
+            ),
+        ));
+    }
+    if body.bin.len() != 12 || !body.bin.chars().all(|c| c.is_ascii_digit()) {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(
+                serde_json::json!({"code":"VALIDATION_ERROR","message":"BIN must contain 12 digits"}),
+            ),
+        ));
+    }
+    let hash = hash_password(&body.password).map_err(|e| {
+        (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({"code":"VALIDATION_ERROR","message":e})),
+        )
+    })?;
+
+    let mut tx = state.pool.begin().await.map_err(|_| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({"code":"DATABASE_ERROR","message":"database unavailable"})),
+        )
+    })?;
+    let result = sqlx::query("INSERT INTO users (email,password_hash,full_name,role,is_active,must_change_password) VALUES ($1,$2,$3,'supplier',true,false) RETURNING id")
+        .bind(body.email.trim().to_lowercase()).bind(hash).bind(body.full_name.trim()).fetch_one(&mut *tx).await;
+    let user_id = match result {
+        Ok(row) => row.try_get::<i64, _>("id").map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"code":"DATABASE_ERROR","message":"database error"})),
+            )
+        })?,
+        Err(sqlx::Error::Database(e)) if e.is_unique_violation() => {
+            return Err((
+                StatusCode::CONFLICT,
+                Json(
+                    serde_json::json!({"code":"CONFLICT","message":"email or BIN already exists"}),
+                ),
+            ));
+        }
+        Err(_) => {
+            return Err((
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"code":"DATABASE_ERROR","message":"database error"})),
+            ));
+        }
+    };
+    sqlx::query("INSERT INTO suppliers (user_id,name,bin,status) VALUES ($1,$2,$3,'pending')")
+        .bind(user_id)
+        .bind(body.company_name.trim())
+        .bind(body.bin.trim())
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| {
+            (
+                StatusCode::CONFLICT,
+                Json(
+                    serde_json::json!({"code":"CONFLICT","message":"email or BIN already exists"}),
+                ),
+            )
+        })?;
+    tx.commit().await.map_err(|_| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({"code":"DATABASE_ERROR","message":"database error"})),
+        )
+    })?;
+    audit(
+        &state,
+        Some(user_id),
+        "supplier.register",
+        ip(&headers).as_deref(),
+        serde_json::json!({"supplier":"pending"}),
+    )
+    .await;
+    Ok((
+        StatusCode::CREATED,
+        Json(serde_json::json!({"id":user_id,"status":"pending"})),
+    )
+        .into_response())
+}
+
+pub async fn login(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<Credentials>,
+) -> Response {
+    let wrong = (
+        StatusCode::UNAUTHORIZED,
+        Json(
+            serde_json::json!({"code":"INVALID_CREDENTIALS","message":"Неверный email или пароль"}),
+        ),
+    )
+        .into_response();
+    let row = sqlx::query("SELECT id,password_hash,role,is_active,must_change_password FROM users WHERE lower(email)=lower($1)")
+        .bind(body.email.trim()).fetch_optional(&state.pool).await;
+    let row = match row {
+        Ok(Some(row)) => row,
+        Ok(None) => {
+            audit(
+                &state,
+                None,
+                "login.failed",
+                ip(&headers).as_deref(),
+                serde_json::json!({}),
+            )
+            .await;
+            return wrong;
+        }
+        Err(_) => return wrong,
+    };
+    let id: i64 = row.try_get("id").unwrap_or(0);
+    let hash: String = row.try_get("password_hash").unwrap_or_default();
+    let role: String = row.try_get("role").unwrap_or_default();
+    let active: bool = row.try_get("is_active").unwrap_or(false);
+    if !active || !verify_password(&body.password, &hash) {
+        audit(
+            &state,
+            Some(id),
+            "login.failed",
+            ip(&headers).as_deref(),
+            serde_json::json!({}),
+        )
+        .await;
+        return wrong;
+    }
+
+    let access =
+        match access_token(&state, id, &role) {
+            Ok(v) => v,
+            Err(_) => return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(
+                    serde_json::json!({"code":"CONFIG_ERROR","message":"JWT configuration error"}),
+                ),
+            )
+                .into_response(),
+        };
+    let refresh = Uuid::new_v4().simple().to_string() + &Uuid::new_v4().simple().to_string();
+    let family = Uuid::new_v4();
+    let hash = refresh_hash(&refresh);
+    let expires = chrono::Utc::now() + chrono::Duration::days(7);
+    let _ = sqlx::query(
+        "INSERT INTO refresh_tokens (user_id,family_id,token_hash,expires_at) VALUES ($1,$2,$3,$4)",
+    )
+    .bind(id)
+    .bind(family)
+    .bind(hash)
+    .bind(expires)
+    .execute(&state.pool)
+    .await;
+    audit(
+        &state,
+        Some(id),
+        "login.success",
+        ip(&headers).as_deref(),
+        serde_json::json!({"role":role}),
+    )
+    .await;
+    let must_change: bool = row.try_get("must_change_password").unwrap_or(false);
+    let mut response = (StatusCode::OK, Json(serde_json::json!({"access_token":access,"must_change_password":must_change,"role":role}))).into_response();
+    response.headers_mut().append(
+        SET_COOKIE,
+        refresh_cookie(&state, &refresh).parse().unwrap(),
+    );
+    response
+}
+
+pub async fn me(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let Some(claim) = claims(&headers, &state) else {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({"code":"UNAUTHORIZED","message":"authentication required"})),
+        )
+            .into_response();
+    };
+    let row = sqlx::query(
+        "SELECT id,email,full_name,role,is_active,must_change_password FROM users WHERE id=$1",
+    )
+    .bind(claim.sub)
+    .fetch_optional(&state.pool)
+    .await;
+    match row {
+        Ok(Some(row)) => {
+            let active: bool = row.try_get("is_active").unwrap_or(false);
+            if !active {
+                return (
+                    StatusCode::UNAUTHORIZED,
+                    Json(serde_json::json!({"code":"UNAUTHORIZED","message":"user inactive"})),
+                )
+                    .into_response();
+            }
+            (StatusCode::OK,Json(serde_json::json!({"id":row.try_get::<i64,_>("id").unwrap_or(0),"email":row.try_get::<String,_>("email").unwrap_or_default(),"full_name":row.try_get::<String,_>("full_name").unwrap_or_default(),"role":row.try_get::<String,_>("role").unwrap_or_default(),"must_change_password":row.try_get::<bool,_>("must_change_password").unwrap_or(false)}))).into_response()
+        }
+        Ok(None) => (
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({"code":"UNAUTHORIZED","message":"authentication required"})),
+        )
+            .into_response(),
+        Err(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({"code":"DATABASE_ERROR","message":"database unavailable"})),
+        )
+            .into_response(),
+    }
+}
+
+pub async fn password(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<PasswordRequest>,
+) -> Response {
+    let Some(claim) = claims(&headers, &state) else {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({"code":"UNAUTHORIZED","message":"authentication required"})),
+        )
+            .into_response();
+    };
+    let hash = match hash_password(&body.password) {
+        Ok(v) => v,
+        Err(e) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({"code":"VALIDATION_ERROR","message":e})),
+            )
+                .into_response();
+        }
+    };
+    let mut tx =
+        match state.pool.begin().await {
+            Ok(v) => v,
+            Err(_) => return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"code":"DATABASE_ERROR","message":"database unavailable"})),
+            )
+                .into_response(),
+        };
+    let result =
+        sqlx::query("UPDATE users SET password_hash=$1,must_change_password=false WHERE id=$2")
+            .bind(hash)
+            .bind(claim.sub)
+            .execute(&mut *tx)
+            .await;
+    if result.is_err() {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({"code":"DATABASE_ERROR","message":"database error"})),
+        )
+            .into_response();
+    }
+    tx.commit().await.ok();
+    audit(
+        &state,
+        Some(claim.sub),
+        "password.changed",
+        ip(&headers).as_deref(),
+        serde_json::json!({}),
+    )
+    .await;
+    (StatusCode::OK, Json(serde_json::json!({"ok":true}))).into_response()
+}
+
+pub async fn refresh(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let cookie = headers
+        .get("cookie")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
+    let token = cookie
+        .split(';')
+        .filter_map(|p| p.trim().strip_prefix("refresh_token="))
+        .next();
+    let Some(token) = token else {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({"code":"UNAUTHORIZED","message":"refresh token required"})),
+        )
+            .into_response();
+    };
+
+    let hash = refresh_hash(token);
+    let row = sqlx::query("SELECT rt.id,rt.user_id,rt.family_id,rt.used_at,rt.revoked_at,rt.expires_at,u.role,u.is_active FROM refresh_tokens rt JOIN users u ON u.id=rt.user_id WHERE rt.token_hash=$1")
+        .bind(hash).fetch_optional(&state.pool).await;
+    let Ok(Some(row)) = row else {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({"code":"UNAUTHORIZED","message":"refresh token invalid"})),
+        )
+            .into_response();
+    };
+
+    let used: Option<chrono::DateTime<chrono::Utc>> = row.try_get("used_at").ok();
+    let revoked: Option<chrono::DateTime<chrono::Utc>> = row.try_get("revoked_at").ok();
+    let expires: chrono::DateTime<chrono::Utc> = row.try_get("expires_at").unwrap_or_default();
+    let active: bool = row.try_get("is_active").unwrap_or(false);
+    let family: Uuid = row.try_get("family_id").unwrap_or_default();
+    let user_id: i64 = row.try_get("user_id").unwrap_or(0);
+    let role: String = row.try_get("role").unwrap_or_default();
+
+    if !active || used.is_some() || revoked.is_some() || expires <= chrono::Utc::now() {
+        let _ = sqlx::query("UPDATE refresh_tokens SET revoked_at=now() WHERE family_id=$1")
+            .bind(family)
+            .execute(&state.pool)
+            .await;
+        audit(
+            &state,
+            Some(user_id),
+            "refresh.reuse",
+            ip(&headers).as_deref(),
+            serde_json::json!({}),
+        )
+        .await;
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({"code":"UNAUTHORIZED","message":"refresh token invalid"})),
+        )
+            .into_response();
+    }
+
+    let mut tx =
+        match state.pool.begin().await {
+            Ok(v) => v,
+            Err(_) => return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"code":"DATABASE_ERROR","message":"database unavailable"})),
+            )
+                .into_response(),
+        };
+    let old_id: i64 = row.try_get("id").unwrap_or(0);
+    let update = sqlx::query("UPDATE refresh_tokens SET used_at=now() WHERE id=$1 AND used_at IS NULL AND revoked_at IS NULL")
+        .bind(old_id).execute(&mut *tx).await;
+    if update.is_err() {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({"code":"UNAUTHORIZED","message":"refresh token invalid"})),
+        )
+            .into_response();
+    }
+
+    let new_refresh = Uuid::new_v4().simple().to_string() + &Uuid::new_v4().simple().to_string();
+    let new_hash = refresh_hash(&new_refresh);
+    let expires = chrono::Utc::now() + chrono::Duration::days(7);
+    let _ = sqlx::query(
+        "INSERT INTO refresh_tokens (user_id,family_id,token_hash,expires_at) VALUES ($1,$2,$3,$4)",
+    )
+    .bind(user_id)
+    .bind(family)
+    .bind(new_hash)
+    .bind(expires)
+    .execute(&mut *tx)
+    .await;
+    let access =
+        match access_token(&state, user_id, &role) {
+            Ok(v) => v,
+            Err(_) => return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(
+                    serde_json::json!({"code":"CONFIG_ERROR","message":"JWT configuration error"}),
+                ),
+            )
+                .into_response(),
+        };
+    tx.commit().await.ok();
+    audit(
+        &state,
+        Some(user_id),
+        "refresh.success",
+        crate::auth::ip(&headers).as_deref(),
+        serde_json::json!({}),
+    )
+    .await;
+
+    let mut response = (
+        StatusCode::OK,
+        Json(serde_json::json!({"access_token":access,"role":role})),
+    )
+        .into_response();
+    response.headers_mut().append(
+        SET_COOKIE,
+        refresh_cookie(&state, &new_refresh).parse().unwrap(),
+    );
+    response
+}
+
+pub async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let ip = ip(&headers);
+    if let Some(claim) = claims(&headers, &state) {
+        sqlx::query(
+            "UPDATE refresh_tokens SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL",
+        )
+        .bind(claim.sub)
+        .execute(&state.pool)
+        .await
+        .ok();
+        audit(
+            &state,
+            Some(claim.sub),
+            "logout",
+            ip.as_deref(),
+            serde_json::json!({}),
+        )
+        .await;
+    }
+    let mut response = (StatusCode::OK, Json(serde_json::json!({"ok":true}))).into_response();
+    response.headers_mut().append(
+        SET_COOKIE,
+        "refresh_token=; HttpOnly; SameSite=Strict; Path=/api/auth; Max-Age=0"
+            .parse()
+            .unwrap(),
+    );
+    response
+}

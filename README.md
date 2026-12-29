@@ -1,6 +1,6 @@
 # Zimmer Tender
 
-Тестовая тендерная площадка. Текущий реализованный этап: Шаг 1 — каркас сервисов.
+Тестовая тендерная площадка. Реализованы Шаги 1–2.
 
 ## Требования
 
@@ -21,10 +21,28 @@ docker compose up --build
 ```bash
 docker compose ps
 curl http://localhost:8080/api/health
-docker compose run --rm api id
+docker compose run --rm api seed
 ```
 
-Остановка:
+## Посеяные тестовые учётные записи
+
+Команда `docker compose run --rm api seed` создаёт или обновляет тестовые учётные записи ниже. Повторный запуск дублей не создаёт.
+
+Пароль для всех аккаунтов: `Test1234!`
+
+| Роль | Email | Статус поставщика |
+| --- | --- | --- |
+| Администратор | `admin@example.kz` | — |
+| Менеджер закупок | `manager@example.kz` | — |
+| Эксперт комиссии | `expert@example.kz` | — |
+| Руководитель/утверждающий | `approver@example.kz` | — |
+| Поставщик | `accredited@example.kz` | `accredited` |
+| Поставщик | `pending@example.kz` | `pending` |
+| Поставщик | `rejected@example.kz` | `rejected` |
+
+Учётные записи предназначены только для тестового запуска на локальной машине.
+
+## Остановка
 
 ```bash
 docker compose down
@@ -58,4 +76,4 @@ npm run lint
 npm test
 ```
 
-В процессе запуска Compose база и S3 не публикуют порты наружу. Для локального backend и frontend используйте порты из `.env.example` или добавьте отдельный `compose.override.yaml`.
+`compose.override.yaml` публикует PostgreSQL и S3 только на `127.0.0.1` для локальной разработки.

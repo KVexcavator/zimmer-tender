@@ -1,7 +1,7 @@
-use sqlx::{PgPool, postgres::PgQueryResult};
+use sqlx::postgres::PgQueryResult;
 
 pub async fn record(
-    pool: &PgPool,
+    conn: &mut sqlx::PgConnection,
     actor_id: Option<i64>,
     action: &str,
     object_type: &str,
@@ -19,6 +19,6 @@ pub async fn record(
     .bind(object_id)
     .bind(ip)
     .bind(details)
-    .execute(pool)
+    .execute(&mut *conn)
     .await
 }

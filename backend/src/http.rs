@@ -1,4 +1,9 @@
-use axum::{Json, Router, extract::State, http::StatusCode, routing::get};
+use axum::{
+    Json, Router,
+    extract::State,
+    http::StatusCode,
+    routing::{get, post},
+};
 use serde::Serialize;
 
 use crate::{AppState, storage::Storage};
@@ -51,5 +56,24 @@ async fn health(State(state): State<AppState>) -> (StatusCode, Json<HealthRespon
 pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/api/health", get(health))
+        .route("/api/auth/register", post(crate::auth::register))
+        .route("/api/auth/login", post(crate::auth::login))
+        .route("/api/auth/logout", post(crate::auth::logout))
+        .route("/api/auth/refresh", post(crate::auth::refresh))
+        .route("/api/auth/me", get(crate::auth::me))
+        .route("/api/auth/password", post(crate::auth::password))
+        .route(
+            "/api/supplier/profile",
+            get(crate::suppliers::profile).put(crate::suppliers::update_profile),
+        )
+        .route("/api/suppliers", get(crate::suppliers::list_suppliers))
+        .route(
+            "/api/suppliers/{id}",
+            get(crate::suppliers::supplier_detail),
+        )
+        .route(
+            "/api/suppliers/{id}/decision",
+            post(crate::suppliers::decide),
+        )
         .with_state(state)
 }
