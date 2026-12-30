@@ -133,7 +133,7 @@ pub async fn update_profile(
         }
     };
     let current =
-        match sqlx::query("SELECT status,name,bin FROM suppliers WHERE user_id=$1 FOR UPDATE")
+        match sqlx::query("SELECT id,status,name,bin FROM suppliers WHERE user_id=$1 FOR UPDATE")
             .bind(user.id)
             .fetch_optional(&mut *tx)
             .await
@@ -142,7 +142,8 @@ pub async fn update_profile(
             Ok(None) => return supplier_not_found(),
             Err(_) => return database_error(),
         };
-    let (Ok(old_status), Ok(old_name), Ok(old_bin)) = (
+    let (Ok(id), Ok(old_status), Ok(old_name), Ok(old_bin)) = (
+        current.try_get::<i64, _>("id"),
         current.try_get::<String, _>("status"),
         current.try_get::<Option<String>, _>("name"),
         current.try_get::<Option<String>, _>("bin"),
@@ -181,20 +182,23 @@ pub async fn update_profile(
         }
         Err(_) => return database_error(),
     }
-    if tx.commit().await.is_err() {
+    if crate::audit::record(
+        &mut tx,
+        Some(user.id),
+        "supplier.update",
+        "supplier",
+        Some(&id.to_string()),
+        crate::auth::ip(&headers).as_deref(),
+        serde_json::json!({
+            "status": {"from": old_status, "to": status},
+            "company_changed": company_changed,
+        }),
+    )
+    .await
+    .is_err()
+        || tx.commit().await.is_err()
+    {
         return database_error();
-    }
-    if let Ok(mut conn) = state.pool.acquire().await {
-        let _ = crate::audit::record(
-            &mut conn,
-            Some(user.id),
-            "supplier.profile.changed",
-            "supplier",
-            None,
-            crate::auth::ip(&headers).as_deref(),
-            serde_json::json!({"status":status}),
-        )
-        .await;
     }
     (
         StatusCode::OK,
@@ -313,20 +317,24 @@ pub async fn decide(
     .bind(id)
     .execute(&mut *tx)
     .await;
-    if updated.is_err() || tx.commit().await.is_err() {
-        return database_error();
-    }
-    if let Ok(mut conn) = state.pool.acquire().await {
-        let _ = crate::audit::record(
-            &mut conn,
+    if updated.is_err()
+        || crate::audit::record(
+            &mut tx,
             Some(user.id),
             "supplier.decision",
             "supplier",
             Some(&id.to_string()),
             crate::auth::ip(&headers).as_deref(),
-            serde_json::json!({"status":body.status,"reason":body.reason.trim()}),
+            serde_json::json!({
+                "status": {"from": current, "to": body.status},
+                "reason": body.reason.trim(),
+            }),
         )
-        .await;
+        .await
+        .is_err()
+        || tx.commit().await.is_err()
+    {
+        return database_error();
     }
     (
         StatusCode::OK,

@@ -96,16 +96,32 @@ pub(crate) fn ip(headers: &HeaderMap) -> Option<String> {
         .map(str::to_owned)
 }
 
+fn database_error() -> (StatusCode, Json<serde_json::Value>) {
+    (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        Json(serde_json::json!({"code":"DATABASE_ERROR","message":"database error"})),
+    )
+}
+
+/// Пишет событие в транзакции вызывающего: нет записи в журнале, нет и действия.
 async fn audit(
-    state: &AppState,
+    conn: &mut sqlx::PgConnection,
     actor: Option<i64>,
     action: &str,
-    ip: Option<&str>,
+    headers: &HeaderMap,
     details: serde_json::Value,
-) {
-    if let Ok(mut conn) = state.pool.acquire().await {
-        let _ = crate::audit::record(&mut conn, actor, action, "auth", None, ip, details).await;
-    }
+) -> Result<(), sqlx::Error> {
+    crate::audit::record(
+        conn,
+        actor,
+        action,
+        "auth",
+        None,
+        ip(headers).as_deref(),
+        details,
+    )
+    .await
+    .map(|_| ())
 }
 
 pub async fn register(
@@ -174,20 +190,16 @@ pub async fn register(
                 Json(serde_json::json!({"code":"DATABASE_ERROR","message":"database error"})),
             )
         })?;
-    tx.commit().await.map_err(|_| {
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({"code":"DATABASE_ERROR","message":"database error"})),
-        )
-    })?;
     audit(
-        &state,
+        &mut tx,
         Some(user_id),
-        "supplier.register",
-        ip(&headers).as_deref(),
+        "auth.register",
+        &headers,
         serde_json::json!({"supplier":"incomplete"}),
     )
-    .await;
+    .await
+    .map_err(|_| database_error())?;
+    tx.commit().await.map_err(|_| database_error())?;
     Ok((
         StatusCode::CREATED,
         Json(serde_json::json!({"id":user_id,"status":"incomplete"})),
@@ -226,34 +238,22 @@ pub async fn login(
     let row = match row {
         Ok(Some(row)) => row,
         Ok(None) => {
-            record_failed_login(&state, &email, &client_ip).await;
-            audit(
-                &state,
-                None,
-                "login.failed",
-                ip(&headers).as_deref(),
-                serde_json::json!({}),
-            )
-            .await;
-            return wrong;
+            return match record_failed_login(&state, None, &email, &client_ip, &headers).await {
+                Ok(()) => wrong,
+                Err(_) => database_error().into_response(),
+            };
         }
-        Err(_) => return wrong,
+        Err(_) => return database_error().into_response(),
     };
     let id: i64 = row.try_get("id").unwrap_or(0);
     let hash: String = row.try_get("password_hash").unwrap_or_default();
     let role: String = row.try_get("role").unwrap_or_default();
     let active: bool = row.try_get("is_active").unwrap_or(false);
     if !active || !verify_password(&body.password, &hash) {
-        record_failed_login(&state, &email, &client_ip).await;
-        audit(
-            &state,
-            Some(id),
-            "login.failed",
-            ip(&headers).as_deref(),
-            serde_json::json!({}),
-        )
-        .await;
-        return wrong;
+        return match record_failed_login(&state, Some(id), &email, &client_ip, &headers).await {
+            Ok(()) => wrong,
+            Err(_) => database_error().into_response(),
+        };
     }
 
     let access =
@@ -271,23 +271,32 @@ pub async fn login(
     let family = Uuid::new_v4();
     let hash = refresh_hash(&refresh);
     let expires = chrono::Utc::now() + chrono::Duration::days(7);
-    let _ = sqlx::query(
+    let Ok(mut tx) = state.pool.begin().await else {
+        return database_error().into_response();
+    };
+    let inserted = sqlx::query(
         "INSERT INTO refresh_tokens (user_id,family_id,token_hash,expires_at) VALUES ($1,$2,$3,$4)",
     )
     .bind(id)
     .bind(family)
     .bind(hash)
     .bind(expires)
-    .execute(&state.pool)
+    .execute(&mut *tx)
     .await;
-    audit(
-        &state,
-        Some(id),
-        "login.success",
-        ip(&headers).as_deref(),
-        serde_json::json!({"role":role}),
-    )
-    .await;
+    if inserted.is_err()
+        || audit(
+            &mut tx,
+            Some(id),
+            "auth.login",
+            &headers,
+            serde_json::json!({"role":role}),
+        )
+        .await
+        .is_err()
+        || tx.commit().await.is_err()
+    {
+        return database_error().into_response();
+    }
     let must_change: bool = row.try_get("must_change_password").unwrap_or(false);
     let mut response = (StatusCode::OK, Json(serde_json::json!({"access_token":access,"must_change_password":must_change,"role":role}))).into_response();
     response.headers_mut().append(
@@ -317,13 +326,7 @@ pub async fn password(
     user: AuthenticatedUser,
     Json(body): Json<PasswordRequest>,
 ) -> Response {
-    let db_error = || {
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({"code":"DATABASE_ERROR","message":"database error"})),
-        )
-            .into_response()
-    };
+    let db_error = || database_error().into_response();
     let bad_request = |code: &str, message: &str| {
         (
             StatusCode::BAD_REQUEST,
@@ -360,8 +363,13 @@ pub async fn password(
             Err(_) => return db_error(),
         };
     if !verify_password(&body.current_password, &current_hash) {
-        let _ = tx.rollback().await;
-        record_failed_login(&state, &email, &client_ip).await;
+        if insert_login_attempt(&mut tx, &email, &client_ip)
+            .await
+            .is_err()
+            || tx.commit().await.is_err()
+        {
+            return db_error();
+        }
         return bad_request("INVALID_CURRENT_PASSWORD", "неверный текущий пароль");
     }
     if body.password == body.current_password {
@@ -402,13 +410,11 @@ pub async fn password(
         return db_error();
     }
 
-    if crate::audit::record(
+    if audit(
         &mut tx,
         Some(user.id),
-        "password.changed",
-        "auth",
-        None,
-        ip(&headers).as_deref(),
+        "auth.password_change",
+        &headers,
         serde_json::json!({}),
     )
     .await
@@ -462,38 +468,48 @@ pub async fn refresh(State(state): State<AppState>, headers: HeaderMap) -> Respo
     .fetch_optional(&mut *tx)
     .await;
 
-    let Ok(Some(row)) = row else {
-        let reuse = sqlx::query(
-            "SELECT rt.family_id, rt.user_id, rt.used_at, rt.revoked_at, rt.expires_at \
-             FROM refresh_tokens rt WHERE rt.token_hash=$1",
+    let row = match row {
+        Ok(row) => row,
+        Err(_) => return database_error().into_response(),
+    };
+    let Some(row) = row else {
+        // Повтор: токен уже обменяли. Просроченный или отозванный токен кражей не считается.
+        let reuse: Result<Option<(Uuid, i64)>, _> = sqlx::query_as(
+            "SELECT family_id,user_id FROM refresh_tokens \
+             WHERE token_hash=$1 AND used_at IS NOT NULL",
         )
         .bind(&hash)
         .fetch_optional(&mut *tx)
         .await;
-
-        if let Ok(Some(reuse_row)) = reuse {
-            let family: Uuid = reuse_row.try_get("family_id").unwrap_or_default();
-            let user_id: i64 = reuse_row.try_get("user_id").unwrap_or(0);
-            let revoke =
-                sqlx::query("UPDATE refresh_tokens SET revoked_at=now() WHERE family_id=$1")
-                    .bind(family)
-                    .execute(&mut *tx)
-                    .await;
-            if revoke.is_ok() {
-                let _ = crate::audit::record(
-                    &mut tx,
-                    Some(user_id),
-                    "auth.refresh_reuse",
-                    "refresh_token",
-                    None,
-                    ip(&headers).as_deref(),
-                    serde_json::json!({}),
+        match reuse {
+            Ok(None) => {}
+            Ok(Some((family, user_id))) => {
+                let revoked = sqlx::query(
+                    "UPDATE refresh_tokens SET revoked_at=now() \
+                     WHERE family_id=$1 AND revoked_at IS NULL",
                 )
+                .bind(family)
+                .execute(&mut *tx)
                 .await;
+                if revoked.is_err()
+                    || crate::audit::record(
+                        &mut tx,
+                        Some(user_id),
+                        "auth.refresh_reuse",
+                        "refresh_token",
+                        None,
+                        ip(&headers).as_deref(),
+                        serde_json::json!({}),
+                    )
+                    .await
+                    .is_err()
+                    || tx.commit().await.is_err()
+                {
+                    return database_error().into_response();
+                }
             }
+            Err(_) => return database_error().into_response(),
         }
-
-        tx.commit().await.ok();
         return (
             StatusCode::UNAUTHORIZED,
             Json(serde_json::json!({"code":"UNAUTHORIZED","message":"refresh token invalid"})),
@@ -565,7 +581,7 @@ pub async fn refresh(State(state): State<AppState>, headers: HeaderMap) -> Respo
         }
     };
 
-    let _ = crate::audit::record(
+    if crate::audit::record(
         &mut tx,
         Some(user_id),
         "auth.refresh",
@@ -574,8 +590,10 @@ pub async fn refresh(State(state): State<AppState>, headers: HeaderMap) -> Respo
         ip(&headers).as_deref(),
         serde_json::json!({}),
     )
-    .await;
-    if tx.commit().await.is_err() {
+    .await
+    .is_err()
+        || tx.commit().await.is_err()
+    {
         return (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(serde_json::json!({"code":"DATABASE_ERROR","message":"refresh rotation failed"})),
@@ -600,22 +618,29 @@ pub async fn logout(
     headers: HeaderMap,
     user: AuthenticatedUser,
 ) -> Response {
-    let ip = ip(&headers);
-    sqlx::query(
+    let Ok(mut tx) = state.pool.begin().await else {
+        return database_error().into_response();
+    };
+    let revoked = sqlx::query(
         "UPDATE refresh_tokens SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL",
     )
     .bind(user.id)
-    .execute(&state.pool)
-    .await
-    .ok();
-    audit(
-        &state,
-        Some(user.id),
-        "logout",
-        ip.as_deref(),
-        serde_json::json!({}),
-    )
+    .execute(&mut *tx)
     .await;
+    if revoked.is_err()
+        || audit(
+            &mut tx,
+            Some(user.id),
+            "auth.logout",
+            &headers,
+            serde_json::json!({}),
+        )
+        .await
+        .is_err()
+        || tx.commit().await.is_err()
+    {
+        return database_error().into_response();
+    }
     let mut response = (StatusCode::OK, Json(serde_json::json!({"ok":true}))).into_response();
     response.headers_mut().append(
         SET_COOKIE,
@@ -716,18 +741,23 @@ impl FromRequestParts<AppState> for AuthenticatedUser {
 }
 
 async fn access_denied(state: &AppState, parts: &Parts, user: &AuthenticatedUser) -> Response {
-    if let Ok(mut conn) = state.pool.acquire().await {
-        let ip = parts.headers.get("x-real-ip").and_then(|v| v.to_str().ok());
-        let _ = crate::audit::record(
+    // Данные не меняются, поэтому при сбое журнала отказ остаётся отказом, а ошибка идёт в лог.
+    let recorded = async {
+        let mut conn = state.pool.acquire().await?;
+        crate::audit::record(
             &mut conn,
             Some(user.id),
             "access.denied",
             "http",
             Some(parts.uri.path()),
-            ip,
-            serde_json::json!({"required_role": "role group", "actual_role": user.role}),
+            ip(&parts.headers).as_deref(),
+            serde_json::json!({"method": parts.method.as_str(), "actual_role": user.role}),
         )
-        .await;
+        .await
+    }
+    .await;
+    if let Err(error) = recorded {
+        tracing::error!(%error, user_id = user.id, "access.denied was not recorded");
     }
     (
         StatusCode::FORBIDDEN,
@@ -844,10 +874,35 @@ async fn recent_failed_login_count(
     .await
 }
 
-async fn record_failed_login(state: &AppState, email: &str, ip: &str) {
-    let _ = sqlx::query("INSERT INTO login_attempts (email, ip) VALUES ($1,$2)")
+async fn insert_login_attempt(
+    conn: &mut sqlx::PgConnection,
+    email: &str,
+    ip: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("INSERT INTO login_attempts (email, ip) VALUES ($1,$2)")
         .bind(email)
         .bind(ip)
-        .execute(&state.pool)
-        .await;
+        .execute(conn)
+        .await
+        .map(|_| ())
+}
+
+async fn record_failed_login(
+    state: &AppState,
+    user_id: Option<i64>,
+    email: &str,
+    client_ip: &str,
+    headers: &HeaderMap,
+) -> Result<(), sqlx::Error> {
+    let mut tx = state.pool.begin().await?;
+    insert_login_attempt(&mut tx, email, client_ip).await?;
+    audit(
+        &mut tx,
+        user_id,
+        "auth.login_failed",
+        headers,
+        serde_json::json!({}),
+    )
+    .await?;
+    tx.commit().await
 }

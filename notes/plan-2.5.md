@@ -109,7 +109,7 @@
 
 ## D. Журнал и документация
 
-### [ ] 10. Журнал в одной транзакции
+### [x] 10. Журнал в одной транзакции
 - Изменение данных и `audit::record` используют один `&mut PgConnection` транзакции.
 - События: `auth.register`, `auth.login`, `auth.login_failed`, `auth.logout`, `auth.refresh`, `auth.refresh_reuse`, `auth.password_change`, `auth.password_reset`, `user.create`, `user.update`, `supplier.update`, `supplier.decision`, `access.denied`.
 - В `details` нет паролей и токенов.
