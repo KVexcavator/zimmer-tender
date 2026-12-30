@@ -71,15 +71,15 @@ CREATE DOMAIN tiyn AS bigint CHECK (VALUE >= 0);
 ```
 
 - [x] `0002_audit_log.sql`: `id`, `at`, `actor_id` (может быть пустым), `action`, `object_type`, `object_id`, `ip`, `details jsonb`
-- [ ] Триггеры запрещают `UPDATE`, `DELETE` и `TRUNCATE` журнала
+- [x] Триггеры запрещают `UPDATE`, `DELETE` и `TRUNCATE` журнала **Закрыто в 2.5: пункт 2.**
 - [x] Пользователю `app` на журнал выданы только `SELECT` и `INSERT`
-- [ ] Функция `audit::record(...)`, пишет в той же транзакции, что и само действие
+- [x] Функция `audit::record(...)`, пишет в той же транзакции, что и само действие **Закрыто в 2.5: пункт 10.**
 - [x] `Tiyn(i64)`: `#[sqlx(transparent)]`, `checked_add`, `checked_mul`, отрицательное значение создать нельзя
-- [ ] `cargo sqlx prepare`, каталог `.sqlx/` в репозитории, чтобы сборка в Docker шла без базы
+- [ ] `cargo sqlx prepare`, каталог `.sqlx/` в репозитории, чтобы сборка в Docker шла без базы **Не требуется: макросов `query!` в коде нет, причина в `process.md`.**
 
 **Проверка:**
-- [ ] `INSERT` значения `-1::tiyn` падает
-- [ ] `UPDATE audit_log` под `app` и под `owner` падает
+- [x] `INSERT` значения `-1::tiyn` падает **Закрыто в 2.5: пункт 2.**
+- [x] `UPDATE audit_log` под `app` и под `owner` падает **Закрыто в 2.5: пункт 2.**
 - [x] тесты `Tiyn` на переполнение и отрицательные значения проходят
 
 ## Чекпоинт 1.5. Docker для Rust
@@ -96,8 +96,8 @@ CREATE DOMAIN tiyn AS bigint CHECK (VALUE >= 0);
 ## Чекпоинт 1.6. React, Material UI, Vite
 
 - [x] Vite с шаблоном React + TypeScript, Material UI, React Router
-- [ ] Тема, общий layout, страница состояния системы
-- [ ] Один модуль для запросов к API (сюда на шаге 2 встанет JWT)
+- [ ] Тема, общий layout, страница состояния системы **Тема и layout есть, страницы состояния системы нет: состояние видно только в `/api/health`.**
+- [x] Один модуль для запросов к API (сюда на шаге 2 встанет JWT) **Закрыто в 2.5: пункт 14, `frontend/src/api.ts`.**
 - [x] `formatTiyn` и `parseTenge` без дробной арифметики: `125000050` ↔ `1 250 000,50 ₸`
 - [x] Vite dev-прокси `/api` на `localhost:3000`
 - [x] Dockerfile: сборка в `node:24-alpine`, раздача через `nginx`
@@ -115,12 +115,12 @@ CREATE DOMAIN tiyn AS bigint CHECK (VALUE >= 0);
 
 ## Приёмка шага
 
-- [ ] Свежий `git clone`, `docker compose up --build`, на `localhost:8080` всё зелёное
-- [ ] `docker compose down` и повторный `up` не теряют данные
+- [x] Свежий `git clone`, `docker compose up --build`, на `localhost:8080` всё зелёное **Закрыто в 2.5: пункт 15.**
+- [x] `docker compose down` и повторный `up` не теряют данные **Закрыто в 2.5: пункт 15.**
 - [x] `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test` проходят
 - [x] `npm run build` и тесты фронта проходят
 - [x] В репозитории нет паролей и ключей
-- [ ] Документация шага дописана, стоит тег `step-1`
+- [x] Документация шага дописана, стоит тег `step-1` **Закрыто в 2.5: пункт 15.**
 
 ## summary
 
