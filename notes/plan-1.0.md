@@ -1,4 +1,4 @@
-# Шаг 1. Каркас проекта
+# Шаг 1.0. Каркас проекта
 
 **Цель:** на чистой машине с Docker команда `docker compose up --build` поднимает всю систему. В браузере открывается страница, которая показывает состояние API, базы и S3.
 
@@ -33,7 +33,7 @@ zimmer-tender/
 
 ---
 
-## Чекпоинт 1.1. Репозиторий
+## Чекпоинт 1. Репозиторий
 
 - [x] `git init`, `.gitignore` (target, node_modules, .env), `.dockerignore` в backend и frontend
 - [x] `.env.example`: пароли БД, ключи S3, имя бакета, `JWT_SECRET` на будущее
@@ -41,7 +41,7 @@ zimmer-tender/
 
 **Проверка:** `git status` не показывает `.env` и артефакты сборки.
 
-## Чекпоинт 1.2. PostgreSQL и S3
+## Чекпоинт 2. PostgreSQL и S3
 
 - [x] `db` с healthcheck `pg_isready`. Для образа 18 том монтируется в `/var/lib/postgresql`, а не в `.../data`
 - [x] `infra/db-init.sh` создаёт двух пользователей: `owner` (миграции) и `app` (работа приложения)
@@ -50,7 +50,7 @@ zimmer-tender/
 
 **Проверка:** `docker compose up db s3`, оба в статусе healthy.
 
-## Чекпоинт 1.3. Каркас Axum
+## Чекпоинт 3. Каркас Axum
 
 - [x] Крейты: axum, tokio, serde, sqlx, aws-sdk-s3, tracing, thiserror, clap, utoipa
 - [x] Один бинарник `app` с командами `serve`, `migrate`, `scheduler`, `seed` (пока заглушка), `healthcheck`
@@ -62,7 +62,7 @@ zimmer-tender/
 
 **Проверка:** `cargo run -- serve` и `curl localhost:3000/api/health` (для локального запуска порты db и s3 открыть в `compose.override.yaml`).
 
-## Чекпоинт 1.4. Миграции, `tiyn` и журнал
+## Чекпоинт 4. Миграции, `tiyn` и журнал
 
 - [x] `0001_tiyn.sql`:
 
@@ -71,18 +71,18 @@ CREATE DOMAIN tiyn AS bigint CHECK (VALUE >= 0);
 ```
 
 - [x] `0002_audit_log.sql`: `id`, `at`, `actor_id` (может быть пустым), `action`, `object_type`, `object_id`, `ip`, `details jsonb`
-- [x] Триггеры запрещают `UPDATE`, `DELETE` и `TRUNCATE` журнала **Закрыто в 2.5: пункт 2.**
+- [x] Триггеры запрещают `UPDATE`, `DELETE` и `TRUNCATE` журнала **Закрыто в шаге 2.1: пункт 2.**
 - [x] Пользователю `app` на журнал выданы только `SELECT` и `INSERT`
-- [x] Функция `audit::record(...)`, пишет в той же транзакции, что и само действие **Закрыто в 2.5: пункт 10.**
+- [x] Функция `audit::record(...)`, пишет в той же транзакции, что и само действие **Закрыто в шаге 2.1: пункт 10.**
 - [x] `Tiyn(i64)`: `#[sqlx(transparent)]`, `checked_add`, `checked_mul`, отрицательное значение создать нельзя
 - [ ] `cargo sqlx prepare`, каталог `.sqlx/` в репозитории, чтобы сборка в Docker шла без базы **Не требуется: макросов `query!` в коде нет, причина в `process.md`.**
 
 **Проверка:**
-- [x] `INSERT` значения `-1::tiyn` падает **Закрыто в 2.5: пункт 2.**
-- [x] `UPDATE audit_log` под `app` и под `owner` падает **Закрыто в 2.5: пункт 2.**
+- [x] `INSERT` значения `-1::tiyn` падает **Закрыто в шаге 2.1: пункт 2.**
+- [x] `UPDATE audit_log` под `app` и под `owner` падает **Закрыто в шаге 2.1: пункт 2.**
 - [x] тесты `Tiyn` на переполнение и отрицательные значения проходят
 
-## Чекпоинт 1.5. Docker для Rust
+## Чекпоинт 5. Docker для Rust
 
 - [x] Стадии: `chef` → `planner` → `builder` → `runtime`
 - [x] `cargo-chef` кеширует зависимости отдельным слоем
@@ -93,11 +93,11 @@ CREATE DOMAIN tiyn AS bigint CHECK (VALUE >= 0);
 
 **Проверка:** после правки одной строки в `src/` пересборка не компилирует зависимости заново. `docker compose run --rm api id` показывает не root.
 
-## Чекпоинт 1.6. React, Material UI, Vite
+## Чекпоинт 6. React, Material UI, Vite
 
 - [x] Vite с шаблоном React + TypeScript, Material UI, React Router
 - [ ] Тема, общий layout, страница состояния системы **Тема и layout есть, страницы состояния системы нет: состояние видно только в `/api/health`.**
-- [x] Один модуль для запросов к API (сюда на шаге 2 встанет JWT) **Закрыто в 2.5: пункт 14, `frontend/src/api.ts`.**
+- [x] Один модуль для запросов к API (сюда на шаге 2 встанет JWT) **Закрыто в шаге 2.1: пункт 14, `frontend/src/api.ts`.**
 - [x] `formatTiyn` и `parseTenge` без дробной арифметики: `125000050` ↔ `1 250 000,50 ₸`
 - [x] Vite dev-прокси `/api` на `localhost:3000`
 - [x] Dockerfile: сборка в `node:24-alpine`, раздача через `nginx`
@@ -105,7 +105,7 @@ CREATE DOMAIN tiyn AS bigint CHECK (VALUE >= 0);
 
 **Проверка:** тесты форматирования проходят (0, 1 тиын, миллионы, ввод с пробелами и запятой). Обновление страницы на вложенном маршруте не даёт 404.
 
-## Чекпоинт 1.7. Всё вместе
+## Чекпоинт 7. Всё вместе
 
 - [x] Порядок старта: `db` healthy → `migrate` завершился успешно → `api` и `scheduler` → `web`
 - [x] README: что нужно установить, `cp .env.example .env`, запуск, проверка, остановка, сброс томов
@@ -115,12 +115,12 @@ CREATE DOMAIN tiyn AS bigint CHECK (VALUE >= 0);
 
 ## Приёмка шага
 
-- [x] Свежий `git clone`, `docker compose up --build`, на `localhost:8080` всё зелёное **Закрыто в 2.5: пункт 15.**
-- [x] `docker compose down` и повторный `up` не теряют данные **Закрыто в 2.5: пункт 15.**
+- [x] Свежий `git clone`, `docker compose up --build`, на `localhost:8080` всё зелёное **Закрыто в шаге 2.1: пункт 15.**
+- [x] `docker compose down` и повторный `up` не теряют данные **Закрыто в шаге 2.1: пункт 15.**
 - [x] `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test` проходят
 - [x] `npm run build` и тесты фронта проходят
 - [x] В репозитории нет паролей и ключей
-- [x] Документация шага дописана, стоит тег `step-1` **Закрыто в 2.5: пункт 15.**
+- [x] Документация шага дописана, стоит тег `step-1` **Закрыто в шаге 2.1: пункт 15.**
 
 ## summary
 

@@ -1,93 +1,47 @@
-# Zimmer Tender
+# Zimmer Tender: тендерная площадка для закупок
 
-Тестовая тендерная площадка. Реализованы шаги 1, 2 и 2.5: вход, роли, пользователи, поставщики и аккредитация. Тендеры появятся в шаге 4.
+Компания-заказчик объявляет тендеры на товары и услуги, поставщики проходят аккредитацию и подают предложения, компания выбирает победителя. Каждое решение остаётся в журнале с автором и временем.
 
-## Требования
+Это тестовое задание «Заммлер Казахстан», проект строится по шагам. **Сейчас работают** вход и роли, регистрация и аккредитация поставщиков, управление сотрудниками, журнал действий и журнал сбоев. **Впереди** сами тендеры, предложения, оценка и переписка. Подробнее: [Возможности и границы](docs/requirements.md).
 
-- Docker Engine с Compose v2
-- Для локальной разработки: Rust 1.95+, Node.js 24+, npm
+## Быстрый старт
 
-## Запуск
+Нужен Docker с Compose v2.
 
 ```bash
 cp .env.example .env
-docker compose up --build
-```
-
-Открыть `http://localhost:8080`. API health: `http://localhost:8080/api/health`.
-
-## Проверка
-
-```bash
-docker compose ps
-curl http://localhost:8080/api/health
+docker compose up --build -d
 docker compose run --rm api seed
 ```
 
-## Посеяные тестовые учётные записи
+Откройте `http://localhost:8080` и войдите, например, как `admin@example.kz` с паролем `Test1234!`. Учётные записи всех ролей: [Роли и доступ](docs/roles.md#тестовые-учётные-записи).
 
-Команда `docker compose run --rm api seed` создаёт или обновляет тестовые учётные записи ниже. Повторный запуск дублей не создаёт.
+## Документация
 
-Пароль для всех аккаунтов: `Test1234!`
+**О продукте**
 
-| Роль | Email | Статус поставщика |
-| --- | --- | --- |
-| Администратор | `admin@example.kz` | — |
-| Менеджер закупок | `manager@example.kz` | — |
-| Эксперт комиссии | `expert@example.kz` | — |
-| Руководитель/утверждающий | `approver@example.kz` | — |
-| Поставщик | `accredited@example.kz` | `accredited` |
-| Поставщик | `pending@example.kz` | `pending` |
-| Поставщик | `rejected@example.kz` | `rejected` |
-| Поставщик, профиль не заполнен | `incomplete@example.kz` | `incomplete` |
+- [Возможности и границы](docs/requirements.md): что решает площадка, что готово, что не вошло
+- [Роли и доступ](docs/roles.md): кто что может, тестовые учётные записи
+- [Поставщики и аккредитация](docs/suppliers.md): путь от регистрации до допуска
 
-Учётные записи предназначены только для тестового запуска на локальной машине.
+**Запуск и поддержка**
 
-## Остановка
+- [Сборка и запуск](docs/setup.md): команды, настройки, остановка, частые проблемы
+- [Ошибки и сбои](docs/errors.md): что видит пользователь, как найти причину по номеру
+- [Журнал действий](docs/audit-log.md): какие события пишутся и как их посмотреть
 
-```bash
-docker compose down
-```
+**Для разработчика**
 
-Полный сброс данных:
+- [Архитектура](docs/architecture.md): из чего состоит система, устройство кода
+- [Авторизация](docs/auth.md): пароли, токены, сессии, защита от подбора
+- [Модель данных](docs/data-model.md): таблицы и правила базы
+- [API](docs/api.md): список методов, [схема OpenAPI](docs/openapi.json)
+- [Разработка и тесты](docs/testing.md): запуск без Docker, проверки, правила кода
 
-```bash
-docker compose down -v
-```
+## Технологии
 
-## Локальная разработка
+Rust (Axum, SQLx), PostgreSQL 18, S3-хранилище SeaweedFS, React с Material UI, nginx, Docker Compose.
 
-Backend:
+## Как создавался проект
 
-```bash
-cd backend
-cargo fmt --check
-cargo clippy -- -D warnings
-cargo test
-cargo run -- serve
-```
-
-Integration-тесты backend используют отдельную PostgreSQL-роль с `CREATEDB` и настоящую S3-службу:
-
-```bash
-docker compose up -d db s3
-cd backend
-# тесты подхватывают .env, а адрес s3:8333 из него виден только внутри Docker
-export S3_ENDPOINT=http://127.0.0.1:8333
-export DATABASE_URL=postgresql://zimmer_test:change_test_password@127.0.0.1:5432/zimmer_tender
-cargo test
-# только одна группа, по имени файла из backend/tests/it
-cargo test role_matrix
-```
-
-Frontend:
-
-```bash
-cd frontend
-npm install
-npm run build
-npm run lint
-npm test
-```
-
-`compose.override.yaml` публикует PostgreSQL и S3 только на `127.0.0.1` для локальной разработки.
+Проект пишется вместе с AI. Планы шагов, решения и расхождения открыты в папке [notes/](notes/process.md).

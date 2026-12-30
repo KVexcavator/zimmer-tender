@@ -84,7 +84,7 @@ function show(role: Role, node: ReactNode): string {
 
 const ID = '7f3a9c21';
 const answer = (status: number, code: string) => serverError(status, { code, request_id: ID }, 'GET /api/suppliers');
-/** Строки таблицы «Кто что видит» из notes/plan-2.6.md: ошибка, текст, поломка ли это. */
+/** Строки таблицы «Кто что видит» из notes/plan-2.2.md: ошибка, текст, поломка ли это. */
 const TABLE: [string, AppError, string, boolean][] = [
   ['ошибка ввода', answer(400, 'VALIDATION_ERROR'), 'Проверьте заполнение полей', false],
   ['конфликт', answer(409, 'STATUS_CHANGED'), 'Статус уже изменился. Обновите страницу', false],
