@@ -1,16 +1,13 @@
 //! Единственный путь ошибок API: сбой → `ApiError` → ответ с кодом и запись причины.
 
-use std::{collections::BTreeMap, error::Error};
+use std::{collections::BTreeMap, fmt, sync::Arc};
 
 use axum::{
-    Json,
     http::StatusCode,
     response::{IntoResponse, Response},
 };
 use serde::Serialize;
 use utoipa::ToSchema;
-
-type Cause = Box<dyn Error + Send + Sync>;
 
 /// Коды ошибок. Новый код добавляется здесь и попадает в `docs/openapi.json`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ToSchema)]
@@ -94,6 +91,13 @@ impl ErrorCode {
     }
 }
 
+/// Код в том же виде, что и в ответе: `INTERNAL_ERROR`.
+impl fmt::Display for ErrorCode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.serialize(f)
+    }
+}
+
 /// Что не так с отдельным полем запроса.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FieldCode {
@@ -132,6 +136,9 @@ pub struct ErrorResponse {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     #[schema(required = false, value_type = BTreeMap<String, String>, example = json!({"bin": "БИН должен содержать 12 цифр"}))]
     pub fields: BTreeMap<&'static str, &'static str>,
+    /// Номер обращения. Он же в заголовке `x-request-id` и в журнале сбоев.
+    #[schema(example = "7f3a9c21")]
+    pub request_id: String,
 }
 
 /// Ошибка обработчика. Причина нужна для поиска поломки и в ответ не попадает.
@@ -139,12 +146,12 @@ pub struct ErrorResponse {
 pub struct ApiError {
     code: ErrorCode,
     fields: BTreeMap<&'static str, FieldCode>,
-    cause: Option<Cause>,
+    cause: Option<String>,
 }
 
 impl ApiError {
     /// Поломка на нашей стороне с причиной.
-    pub fn internal(cause: impl Into<Cause>) -> Self {
+    pub fn internal(cause: impl fmt::Display) -> Self {
         Self::from(ErrorCode::InternalError).caused_by(cause)
     }
 
@@ -153,9 +160,27 @@ impl ApiError {
         self
     }
 
-    fn caused_by(mut self, cause: impl Into<Cause>) -> Self {
-        self.cause = Some(cause.into());
+    fn caused_by(mut self, cause: impl fmt::Display) -> Self {
+        self.cause = Some(cause.to_string());
         self
+    }
+
+    pub fn code(&self) -> ErrorCode {
+        self.code
+    }
+
+    pub fn cause(&self) -> &str {
+        self.cause.as_deref().unwrap_or("причина не указана")
+    }
+
+    pub fn body(&self, request_id: &str) -> ErrorResponse {
+        let fields = self.fields.iter().map(|(k, v)| (*k, v.message()));
+        ErrorResponse {
+            code: self.code,
+            message: self.code.message(),
+            fields: fields.collect(),
+            request_id: request_id.to_string(),
+        }
     }
 }
 
@@ -184,15 +209,25 @@ impl From<sqlx::Error> for ApiError {
                 Self::from(ErrorCode::BinTaken).on_field("bin", FieldCode::Taken)
             }
             _ if is_unavailable(&error) => {
-                Self::from(ErrorCode::ServiceUnavailable).caused_by(error)
+                Self::from(ErrorCode::ServiceUnavailable).caused_by(describe(&error))
             }
-            _ => Self::internal(error),
+            _ => Self::internal(describe(&error)),
         }
     }
 }
 
+/// Код, текст и ограничение. `DETAIL` не берём: там бывают данные пользователей.
+fn describe(error: &sqlx::Error) -> String {
+    let Some(error) = error.as_database_error() else {
+        return error.to_string();
+    };
+    let code = error.code().unwrap_or_default();
+    let constraint = error.constraint().unwrap_or("нет");
+    format!("SQL {code}: {}, ограничение: {constraint}", error.message())
+}
+
 /// База не отвечает: повторить позже имеет смысл.
-fn is_unavailable(error: &sqlx::Error) -> bool {
+pub fn is_unavailable(error: &sqlx::Error) -> bool {
     match error {
         sqlx::Error::Io(_)
         | sqlx::Error::Tls(_)
@@ -213,21 +248,12 @@ impl From<jsonwebtoken::errors::Error> for ApiError {
     }
 }
 
+/// Тело ответа добавляет слой `http::handle_failures`: только он знает номер обращения.
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        let status = self.code.status();
-        if status.is_server_error() {
-            // TODO(2.6, пункт 3): сюда добавится таблица error_log и номер обращения.
-            let cause = self.cause.as_deref().map(|cause| cause.to_string());
-            tracing::error!(code = ?self.code, cause = cause.as_deref(), "request failed");
-        }
-        let fields = self.fields.iter().map(|(k, v)| (*k, v.message()));
-        let body = ErrorResponse {
-            code: self.code,
-            message: self.code.message(),
-            fields: fields.collect(),
-        };
-        (status, Json(body)).into_response()
+        let mut response = self.code.status().into_response();
+        response.extensions_mut().insert(Arc::new(self));
+        response
     }
 }
 

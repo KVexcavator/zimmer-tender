@@ -41,11 +41,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         Commands::Openapi => print!("{}", app::openapi::schema_json()?),
         Commands::Scheduler => {
-            tracing::info!("scheduler started");
-            loop {
-                tracing::info!("scheduler heartbeat");
-                tokio::time::sleep(std::time::Duration::from_secs(60)).await;
-            }
+            let config = Config::from_env().map_err(std::io::Error::other)?;
+            let pool = db::connect(&config.database_url).await?;
+            app::scheduler::run(pool, config.error_log_retention_days).await;
         }
         Commands::Healthcheck => {
             let config = Config::from_env().map_err(std::io::Error::other)?;
@@ -82,6 +80,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .map_err(std::io::Error::other)?;
 
             let state = AppState {
+                errors: app::ErrorLog::start(pool.clone()),
                 pool,
                 database_url: config.database_url,
                 storage,

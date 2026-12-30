@@ -1305,7 +1305,8 @@
         "description": "Единый формат ошибок API.",
         "required": [
           "code",
-          "message"
+          "message",
+          "request_id"
         ],
         "properties": {
           "code": {
@@ -1327,6 +1328,11 @@
           "message": {
             "type": "string",
             "description": "Текст для пользователя."
+          },
+          "request_id": {
+            "type": "string",
+            "description": "Номер обращения. Он же в заголовке `x-request-id` и в журнале сбоев.",
+            "example": "7f3a9c21"
           }
         }
       },

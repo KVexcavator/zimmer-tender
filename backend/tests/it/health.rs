@@ -19,6 +19,7 @@ async fn health_returns_ok(pool: PgPool) {
     .expect("test S3 must be available");
 
     let state = AppState {
+        errors: app::ErrorLog::start(pool.clone()),
         pool,
         database_url: std::env::var("DATABASE_URL").unwrap_or_default(),
         storage,

@@ -14,6 +14,7 @@ mod app_role;
 mod audit_events;
 mod audit_guard;
 mod auth_extractor;
+mod error_log;
 mod field_errors;
 mod health;
 mod login_attempts;

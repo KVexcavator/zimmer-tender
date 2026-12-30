@@ -18,6 +18,7 @@ async fn test_state(pool: PgPool) -> AppState {
     .expect("test S3 must be available");
 
     AppState {
+        errors: app::ErrorLog::start(pool.clone()),
         pool,
         database_url: std::env::var("DATABASE_URL").unwrap_or_default(),
         storage,

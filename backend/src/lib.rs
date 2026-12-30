@@ -4,10 +4,12 @@ pub mod auth;
 pub mod config;
 pub mod db;
 mod error;
+pub mod error_log;
 pub mod http;
 #[expect(dead_code, reason = "деньги нужны закупкам, их ещё нет")]
 mod money;
 pub mod openapi;
+pub mod scheduler;
 pub mod seed;
 pub mod storage;
 mod suppliers;
@@ -15,11 +17,13 @@ mod suppliers;
 use sqlx::PgPool;
 
 pub use config::Config;
+pub use error_log::ErrorLog;
 pub use storage::Storage;
 
 #[derive(Clone)]
 pub struct AppState {
     pub pool: PgPool,
+    pub errors: ErrorLog,
     pub database_url: String,
     pub storage: Storage,
     pub jwt_secret: String,

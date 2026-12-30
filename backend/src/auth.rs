@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier, password_hash::SaltString};
 use axum::{
     Json,
@@ -13,6 +15,7 @@ use uuid::Uuid;
 
 use crate::AppState;
 use crate::error::{ApiError, ErrorCode, ErrorResponse, FieldCode, FieldErrors};
+use crate::error_log::RequestContext;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Claims {
@@ -498,6 +501,11 @@ impl FromRequestParts<AppState> for AuthenticatedUser {
             return Err(ErrorCode::Unauthorized.into());
         };
 
+        // Токен проверен, поэтому автор запроса известен, даже если база не ответит.
+        if let Some(request) = parts.extensions.get::<Arc<RequestContext>>() {
+            request.set_user(decoded.claims.sub);
+        }
+
         let row: Option<(i64, String, String, String, bool, bool)> = sqlx::query_as(
             "SELECT id,email,full_name,role,must_change_password,is_active \
              FROM users WHERE id=$1",
@@ -530,7 +538,7 @@ impl FromRequestParts<AppState> for AuthenticatedUser {
 }
 
 async fn access_denied(state: &AppState, parts: &Parts, user: &AuthenticatedUser) -> ApiError {
-    // Данные не меняются, поэтому при сбое журнала отказ остаётся отказом, а ошибка идёт в лог.
+    // Данные не меняются, поэтому при сбое журнала отказ остаётся отказом, а ошибка идёт в журнал сбоев.
     let recorded = async {
         let mut conn = state.pool.acquire().await?;
         crate::audit::record(
@@ -546,7 +554,11 @@ async fn access_denied(state: &AppState, parts: &Parts, user: &AuthenticatedUser
     }
     .await;
     if let Err(error) = recorded {
-        tracing::error!(%error, user_id = user.id, "access.denied was not recorded");
+        let error = ApiError::from(error);
+        if let Some(request) = parts.extensions.get::<Arc<RequestContext>>() {
+            let cause = format!("access.denied не записан в audit_log: {}", error.cause());
+            state.errors.request_failed(request, error.code(), &cause);
+        }
     }
     ErrorCode::Forbidden.into()
 }

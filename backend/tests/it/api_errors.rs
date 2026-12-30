@@ -1,7 +1,7 @@
 use app::{
     AppState, Storage,
     auth::hash_password,
-    http::{catch_panics, router},
+    http::{handle_failures, router},
 };
 use axum::{Router, body::Body, http::Request, routing::get};
 use serde_json::Value;
@@ -20,6 +20,7 @@ async fn test_state(pool: PgPool) -> AppState {
     .expect("test S3 must be available");
 
     AppState {
+        errors: app::ErrorLog::start(pool.clone()),
         pool,
         database_url: std::env::var("DATABASE_URL").unwrap_or_default(),
         storage,
@@ -103,15 +104,16 @@ async fn api_errors_lost_database_is_temporary(pool: PgPool) {
     assert_eq!((status, code(&body)), (503, "SERVICE_UNAVAILABLE".into()));
 }
 
-#[tokio::test]
-async fn api_errors_panic_does_not_stop_server() {
+#[sqlx::test(migrations = "./migrations")]
+async fn api_errors_panic_does_not_stop_server(pool: PgPool) {
     async fn fail() -> &'static str {
         panic!("secret {}", 1)
     }
-    let app = catch_panics(
+    let app = handle_failures(
         Router::new()
             .route("/fail", get(fail))
             .route("/ok", get(|| async { "ok" })),
+        app::ErrorLog::start(pool.clone()),
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -126,6 +128,18 @@ async fn api_errors_panic_does_not_stop_server() {
     let second = exchange(&mut stream, "/ok", "\r\n\r\nok").await;
     assert!(second.starts_with("HTTP/1.1 200"), "{second}");
     server.abort();
+
+    let cause: String = loop {
+        let saved = sqlx::query_scalar("SELECT cause FROM error_log")
+            .fetch_optional(&pool)
+            .await
+            .unwrap();
+        match saved {
+            Some(cause) => break cause,
+            None => tokio::time::sleep(std::time::Duration::from_millis(20)).await,
+        }
+    };
+    assert_eq!(cause, "паника: secret 1");
 }
 
 /// Отправляет запрос и читает ответ до ожидаемого конца.

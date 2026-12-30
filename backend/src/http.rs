@@ -1,9 +1,10 @@
-use std::any::Any;
+use std::{any::Any, sync::Arc};
 
 use axum::{
     Json, Router,
-    extract::State,
-    http::StatusCode,
+    extract::{Request, State},
+    http::{HeaderValue, StatusCode},
+    middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{get, patch, post},
 };
@@ -11,7 +12,12 @@ use serde::Serialize;
 use tower_http::catch_panic::CatchPanicLayer;
 use utoipa::{OpenApi, ToSchema};
 
-use crate::{AppState, error::ApiError, storage::Storage};
+use crate::{
+    AppState,
+    error::ApiError,
+    error_log::{ErrorLog, RequestContext},
+    storage::Storage,
+};
 
 #[derive(Clone)]
 pub struct HealthState {
@@ -73,9 +79,34 @@ async fn openapi() -> Json<utoipa::openapi::OpenApi> {
     Json(crate::openapi::ApiDoc::openapi())
 }
 
-/// Паника в обработчике превращается в обычный ответ `500`, сервер работает дальше.
-pub fn catch_panics(router: Router) -> Router {
-    router.layer(CatchPanicLayer::custom(panic_response))
+/// Единственное место, где сбой попадает в журнал, а ошибка получает тело с номером.
+/// Паника в обработчике становится обычным ответом `500`, сервер работает дальше.
+pub fn handle_failures(router: Router, errors: ErrorLog) -> Router {
+    router
+        .layer(CatchPanicLayer::custom(panic_response))
+        .layer(middleware::from_fn_with_state(errors, report_failure))
+}
+
+async fn report_failure(
+    State(errors): State<ErrorLog>,
+    mut request: Request,
+    next: Next,
+) -> Response {
+    let context = RequestContext::new(request.method().as_str(), request.uri().path());
+    request.extensions_mut().insert(context.clone());
+
+    let mut response = next.run(request).await;
+    if let Some(error) = response.extensions_mut().remove::<Arc<ApiError>>() {
+        let status = response.status();
+        if status.is_server_error() {
+            errors.request_failed(&context, error.code(), error.cause());
+        }
+        response = (status, Json(error.body(&context.id))).into_response();
+    }
+    if let Ok(id) = HeaderValue::from_str(&context.id) {
+        response.headers_mut().insert("x-request-id", id);
+    }
+    response
 }
 
 fn panic_response(panic: Box<dyn Any + Send>) -> Response {
@@ -88,6 +119,7 @@ fn panic_response(panic: Box<dyn Any + Send>) -> Response {
 }
 
 pub fn router(state: AppState) -> Router {
+    let errors = state.errors.clone();
     let routes = Router::new()
         .route("/api/health", get(health))
         .route("/api/openapi.json", get(openapi))
@@ -120,5 +152,5 @@ pub fn router(state: AppState) -> Router {
             post(crate::admin::reset_password),
         )
         .with_state(state);
-    catch_panics(routes)
+    handle_failures(routes, errors)
 }
