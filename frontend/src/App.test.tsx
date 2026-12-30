@@ -38,6 +38,7 @@ const EXPECTED: Record<string, Role[]> = {
   '/suppliers': ['admin', 'manager'],
   '/suppliers/:id': ['admin', 'manager'],
   '/users': ['admin'],
+  '/audit': ['admin'],
 };
 
 describe('доступ к страницам', () => {
@@ -85,7 +86,7 @@ describe('доступ к страницам', () => {
 
 describe('меню', () => {
   it.each([
-    ['admin', ['Главная', 'Поставщики', 'Пользователи']],
+    ['admin', ['Главная', 'Поставщики', 'Пользователи', 'Журнал']],
     ['manager', ['Главная', 'Поставщики']],
     ['expert', ['Главная']],
     ['approver', ['Главная']],

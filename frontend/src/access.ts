@@ -20,6 +20,7 @@ export const PAGES = [
   { path: '/suppliers', title: 'Поставщики', roles: ['manager', 'admin'], menu: true },
   { path: '/suppliers/:id', title: 'Карточка поставщика', roles: ['manager', 'admin'], menu: false },
   { path: '/users', title: 'Пользователи', roles: ['admin'], menu: true },
+  { path: '/audit', title: 'Журнал', roles: ['admin'], menu: true },
   { path: '/password', title: 'Смена пароля', roles: EVERYONE, menu: false },
 ] as const satisfies readonly { path: string; title: string; roles: readonly Role[]; menu: boolean }[];
 

@@ -37,5 +37,5 @@ fn openapi_describes_every_route() {
         }
     }
     assert_eq!(routes, described);
-    assert_eq!(routes.len(), 16);
+    assert_eq!(routes.len(), 17);
 }

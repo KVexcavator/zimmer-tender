@@ -14,6 +14,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::AppState;
+use crate::audit::{AuditAction, AuditObject};
 use crate::error::{ApiError, ErrorCode, ErrorResponse, FieldCode, FieldErrors};
 use crate::error_log::RequestContext;
 use crate::extract::ApiJson;
@@ -119,11 +120,11 @@ pub(crate) fn ip(headers: &HeaderMap) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// Пишет событие в транзакции вызывающего: нет записи в журнале, нет и действия.
+/// Событие входа или сессии.
 async fn audit(
     conn: &mut sqlx::PgConnection,
     actor: Option<i64>,
-    action: &str,
+    action: AuditAction,
     headers: &HeaderMap,
     details: serde_json::Value,
 ) -> Result<(), sqlx::Error> {
@@ -131,13 +132,12 @@ async fn audit(
         conn,
         actor,
         action,
-        "auth",
+        AuditObject::Auth,
         None,
         ip(headers).as_deref(),
         details,
     )
     .await
-    .map(|_| ())
 }
 
 #[utoipa::path(
@@ -182,7 +182,14 @@ pub async fn register(
         .execute(&mut *tx)
         .await?;
     let details = serde_json::json!({"supplier":"incomplete"});
-    audit(&mut tx, Some(user_id), "auth.register", &headers, details).await?;
+    audit(
+        &mut tx,
+        Some(user_id),
+        AuditAction::Register,
+        &headers,
+        details,
+    )
+    .await?;
     tx.commit().await?;
     Ok((
         StatusCode::CREATED,
@@ -239,7 +246,7 @@ pub async fn login(
     let mut tx = state.pool.begin().await?;
     insert_refresh_token(&mut tx, id, Uuid::new_v4(), &refresh).await?;
     let details = serde_json::json!({"role":role});
-    audit(&mut tx, Some(id), "auth.login", &headers, details).await?;
+    audit(&mut tx, Some(id), AuditAction::Login, &headers, details).await?;
     tx.commit().await?;
 
     let body = LoginResponse {
@@ -340,7 +347,7 @@ pub async fn password(
     audit(
         &mut tx,
         Some(user.id),
-        "auth.password_change",
+        AuditAction::PasswordChange,
         &headers,
         details,
     )
@@ -402,8 +409,8 @@ pub async fn refresh(
             crate::audit::record(
                 &mut tx,
                 Some(user_id),
-                "auth.refresh_reuse",
-                "refresh_token",
+                AuditAction::RefreshReuse,
+                AuditObject::RefreshToken,
                 None,
                 client_ip.as_deref(),
                 serde_json::json!({}),
@@ -432,8 +439,8 @@ pub async fn refresh(
     crate::audit::record(
         &mut tx,
         Some(user_id),
-        "auth.refresh",
-        "refresh_token",
+        AuditAction::Refresh,
+        AuditObject::RefreshToken,
         None,
         client_ip.as_deref(),
         serde_json::json!({}),
@@ -470,7 +477,14 @@ pub async fn logout(
     .execute(&mut *tx)
     .await?;
     let details = serde_json::json!({});
-    audit(&mut tx, Some(user.id), "auth.logout", &headers, details).await?;
+    audit(
+        &mut tx,
+        Some(user.id),
+        AuditAction::Logout,
+        &headers,
+        details,
+    )
+    .await?;
     tx.commit().await?;
 
     let mut response = Json(OkResponse { ok: true }).into_response();
@@ -545,8 +559,8 @@ async fn access_denied(state: &AppState, parts: &Parts, user: &AuthenticatedUser
         crate::audit::record(
             &mut conn,
             Some(user.id),
-            "access.denied",
-            "http",
+            AuditAction::AccessDenied,
+            AuditObject::Http,
             Some(parts.uri.path()),
             ip(&parts.headers).as_deref(),
             serde_json::json!({"method": parts.method.as_str(), "actual_role": user.role}),
@@ -752,7 +766,7 @@ async fn record_failed_login(
     audit(
         &mut tx,
         user_id,
-        "auth.login_failed",
+        AuditAction::LoginFailed,
         headers,
         serde_json::json!({}),
     )

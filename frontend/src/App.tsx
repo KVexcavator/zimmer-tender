@@ -5,6 +5,7 @@ import { Layout } from './Layout';
 import { PAGES, access } from './access';
 import type { PagePath } from './access';
 import { ErrorAlert } from './errors/ErrorAlert';
+import { Audit } from './pages/Audit';
 import { Home } from './pages/Home';
 import { Login } from './pages/Login';
 import { Message } from './pages/Message';
@@ -21,6 +22,7 @@ const ELEMENTS: Record<PagePath, ReactNode> = {
   '/suppliers': <Suppliers />,
   '/suppliers/:id': <SupplierCard />,
   '/users': <Users />,
+  '/audit': <Audit />,
   '/password': <Password />,
 };
 

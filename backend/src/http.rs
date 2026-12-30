@@ -153,6 +153,7 @@ pub fn router(state: AppState) -> Router {
             "/api/admin/users",
             get(crate::admin::list_users).post(crate::admin::create_user),
         )
+        .route("/api/admin/audit", get(crate::audit::list))
         .route("/api/admin/users/{id}", patch(crate::admin::update_user))
         .route(
             "/api/admin/users/{id}/reset-password",

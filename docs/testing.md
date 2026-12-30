@@ -24,6 +24,7 @@ cargo test role_matrix   # одна группа, по имени файла и�
 | `supplier_registration`, `supplier_status` | Регистрация и переходы статусов |
 | `admin_users` | Управление сотрудниками |
 | `audit_events`, `audit_guard`, `app_role` | Полнота журнала действий и его защита |
+| `audit_view` | Просмотр журнала: фильтры и листание |
 | `api_errors`, `request_errors`, `field_errors`, `error_log` | Ошибки, сбои, остановка сервера |
 | `openapi` | Схема API совпадает с кодом |
 | `seed`, `health` | Тестовые данные и проверка состояния |

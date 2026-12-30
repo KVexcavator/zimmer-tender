@@ -2,7 +2,7 @@
 
 use axum::{
     Json,
-    extract::{FromRequest, FromRequestParts, Path, Request, rejection::JsonRejection},
+    extract::{FromRequest, FromRequestParts, Path, Query, Request, rejection::JsonRejection},
     http::{StatusCode, request::Parts},
 };
 use serde::de::DeserializeOwned;
@@ -63,6 +63,22 @@ impl<S: Send + Sync, T: DeserializeOwned + Send> FromRequestParts<S> for ApiPath
             // Ошибка в самом маршруте, а не в запросе.
             Err(error) if error.status().is_server_error() => Err(ApiError::internal(error)),
             Err(_) => Err(ErrorCode::BadRequest.into()),
+        }
+    }
+}
+
+/// Фильтры из строки запроса.
+pub struct ApiQuery<T>(pub T);
+
+impl<S: Send + Sync, T: DeserializeOwned> FromRequestParts<S> for ApiQuery<T> {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        // `%00` это нулевой символ, PostgreSQL его не примет.
+        let has_nul = parts.uri.query().is_some_and(|query| query.contains("%00"));
+        match Query::<T>::from_request_parts(parts, state).await {
+            Ok(Query(value)) if !has_nul => Ok(Self(value)),
+            _ => Err(ErrorCode::BadRequest.into()),
         }
     }
 }

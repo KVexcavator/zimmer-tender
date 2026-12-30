@@ -13,6 +13,7 @@ mod api_errors;
 mod app_role;
 mod audit_events;
 mod audit_guard;
+mod audit_view;
 mod auth_extractor;
 mod error_log;
 mod field_errors;

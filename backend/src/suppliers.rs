@@ -1,4 +1,5 @@
 use crate::AppState;
+use crate::audit::{AuditAction, AuditObject};
 use crate::auth::{ManagerAccess, ManagerOrAdminAccess, SupplierAccess};
 use crate::error::{ApiError, ErrorCode, ErrorResponse, FieldCode, FieldErrors};
 use crate::extract::{ApiJson, ApiPath};
@@ -145,8 +146,8 @@ pub async fn update_profile(
     crate::audit::record(
         &mut tx,
         Some(user.id),
-        "supplier.update",
-        "supplier",
+        AuditAction::SupplierUpdate,
+        AuditObject::Supplier,
         Some(&id.to_string()),
         crate::auth::ip(&headers).as_deref(),
         serde_json::json!({
@@ -272,8 +273,8 @@ pub async fn decide(
     crate::audit::record(
         &mut tx,
         Some(user.id),
-        "supplier.decision",
-        "supplier",
+        AuditAction::SupplierDecision,
+        AuditObject::Supplier,
         Some(&id.to_string()),
         crate::auth::ip(&headers).as_deref(),
         serde_json::json!({

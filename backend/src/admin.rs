@@ -1,4 +1,5 @@
 use crate::AppState;
+use crate::audit::{AuditAction, AuditObject};
 use crate::auth::AdminAccess;
 use crate::error::{ApiError, ErrorCode, ErrorResponse, FieldCode, FieldErrors};
 use crate::extract::{ApiJson, ApiPath};
@@ -50,7 +51,7 @@ pub struct TemporaryPasswordResponse {
     temporary_password: String,
 }
 
-fn rfc3339<S: serde::Serializer>(
+pub(crate) fn rfc3339<S: serde::Serializer>(
     at: &chrono::DateTime<chrono::Utc>,
     serializer: S,
 ) -> Result<S::Ok, S::Error> {
@@ -143,8 +144,8 @@ pub async fn create_user(
     crate::audit::record(
         &mut tx,
         Some(admin.id),
-        "user.create",
-        "user",
+        AuditAction::UserCreate,
+        AuditObject::User,
         Some(&user.id.to_string()),
         crate::auth::ip(&headers).as_deref(),
         serde_json::json!({"email": user.email, "role": user.role}),
@@ -240,8 +241,8 @@ pub async fn update_user(
     crate::audit::record(
         &mut tx,
         Some(admin.id),
-        "user.update",
-        "user",
+        AuditAction::UserUpdate,
+        AuditObject::User,
         Some(&id.to_string()),
         crate::auth::ip(&headers).as_deref(),
         serde_json::json!({
@@ -300,8 +301,8 @@ pub async fn reset_password(
     crate::audit::record(
         &mut tx,
         Some(admin.id),
-        "auth.password_reset",
-        "user",
+        AuditAction::PasswordReset,
+        AuditObject::User,
         Some(&id.to_string()),
         crate::auth::ip(&headers).as_deref(),
         serde_json::json!({}),
