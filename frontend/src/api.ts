@@ -12,8 +12,8 @@ export type Me = {
 let accessToken: string | null = null;
 let refreshing: Promise<RefreshResult> | null = null;
 
-/** `expired`: сервер отказал, нужен вход. `failed`: сервер не ответил, сессия могла уцелеть. */
-type RefreshResult = 'ok' | 'expired' | 'failed';
+/** `expired`: сервер отказал, нужен вход. Ошибка: сервер не ответил, сессия могла уцелеть. */
+type RefreshResult = 'ok' | 'expired' | AppError;
 
 type SessionListener = { passwordChangeRequired: () => void; expired: () => void };
 let sessionListener: SessionListener | null = null;
@@ -29,6 +29,7 @@ export function setAccessToken(token: string | null) {
 }
 
 async function exchange(): Promise<RefreshResult> {
+  const request = 'POST /api/auth/refresh';
   try {
     // Без предела зависший запрос держал бы блокировку для всех вкладок.
     const response = await fetch('/api/auth/refresh', { method: 'POST', credentials: 'include', signal: AbortSignal.timeout(15_000) });
@@ -36,11 +37,11 @@ async function exchange(): Promise<RefreshResult> {
       accessToken = null;
       return 'expired';
     }
-    if (!response.ok) return 'failed';
+    if (!response.ok) return serverError(response.status, await response.json().catch(() => null), request);
     accessToken = (await response.json()).access_token;
     return 'ok';
   } catch {
-    return 'failed';
+    return clientError('NETWORK_ERROR', { request });
   }
 }
 
@@ -68,6 +69,7 @@ export type ApiResult<T> =
   | { ok: false; status: number; error: AppError };
 
 export async function api<T>(path: string, options: RequestInit = {}, retry = true): Promise<ApiResult<T>> {
+  const request = `${options.method ?? 'GET'} ${path}`;
   let response: Response;
   try {
     const usedToken = accessToken;
@@ -77,12 +79,12 @@ export async function api<T>(path: string, options: RequestInit = {}, retry = tr
       const renewed = accessToken !== null && accessToken !== usedToken;
       const result = renewed ? 'ok' : await refreshSession();
       if (result === 'ok') response = await send(path, options);
-      if (result === 'expired') sessionListener?.expired();
+      else if (result === 'expired') sessionListener?.expired();
       // Сессия могла уцелеть, поэтому это сбой сервиса, а не конец сессии.
-      if (result === 'failed') return { ok: false, status: 503, error: serverError(503, null) };
+      else return { ok: false, status: 0, error: result };
     }
   } catch {
-    return { ok: false, status: 0, error: clientError('NETWORK_ERROR') };
+    return { ok: false, status: 0, error: clientError('NETWORK_ERROR', { request }) };
   }
 
   const { ok, status } = response;
@@ -90,7 +92,7 @@ export async function api<T>(path: string, options: RequestInit = {}, retry = tr
   try { body = await response.json(); } catch { body = undefined; }
   if (ok && body !== undefined) return { ok, status, body: body as T };
 
-  const error = serverError(status, body);
+  const error = serverError(status, body, request);
   if (error.code === 'PASSWORD_CHANGE_REQUIRED') sessionListener?.passwordChangeRequired();
   return { ok: false, status, error };
 }

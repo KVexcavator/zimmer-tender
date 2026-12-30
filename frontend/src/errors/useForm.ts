@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { ApiResult } from '../api';
-import { fieldText } from './appError';
+import { crashError, fieldText } from './appError';
 import type { AppError } from './appError';
 
 /** Запрос по действию пользователя: занятость и последняя ошибка. */
@@ -9,12 +9,15 @@ export function useRequest() {
   const [error, setError] = useState<AppError | null>(null);
 
   /** `onDone` вызывается только при успехе, до его конца форма занята. */
-  async function run<T>(request: Promise<ApiResult<T>>, onDone: (body: T) => void | Promise<void>) {
+  async function run<T>(request: Promise<ApiResult<T>>, onDone?: (body: T) => void | Promise<void>) {
     setBusy(true);
     try {
       const result = await request;
       setError(result.ok ? null : result.error);
-      if (result.ok) await onDone(result.body);
+      if (result.ok) await onDone?.(result.body);
+    } catch (thrown) {
+      console.error(thrown);
+      setError(crashError(thrown));
     } finally {
       setBusy(false);
     }

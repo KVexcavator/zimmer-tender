@@ -19,6 +19,9 @@ export function useLoad<T>(path: string | null) {
     return () => { active = false; };
   }, [path, version]);
 
-  const reload = useCallback(() => setVersion((current) => current + 1), []);
+  const reload = useCallback(() => {
+    setError(null);
+    setVersion((current) => current + 1);
+  }, []);
   return { data, error, reload };
 }

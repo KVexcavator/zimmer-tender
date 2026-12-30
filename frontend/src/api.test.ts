@@ -74,10 +74,10 @@ describe('обновление сессии', () => {
     expect(listener.expired).toHaveBeenCalledTimes(1);
   });
 
-  it.each([500, 0])('сбой сервера (%s) не завершает сессию', async (status) => {
+  it.each([[500, 'INTERNAL_ERROR'], [503, 'SERVICE_UNAVAILABLE'], [0, 'NETWORK_ERROR']])('сбой сервера (%s) не завершает сессию', async (status, code) => {
     refreshStatus = status;
     const listener = listen();
-    expect(await client.api('/a')).toMatchObject({ ok: false, error: { code: 'SERVICE_UNAVAILABLE' } });
+    expect(await client.api('/a')).toMatchObject({ ok: false, error: { code, request: 'POST /api/auth/refresh' } });
     expect(count('/a')).toBe(1);
     expect(listener.expired).not.toHaveBeenCalled();
   });
@@ -106,7 +106,7 @@ describe('обновление сессии', () => {
 it('недоступный сервер возвращает ошибку, а не исключение', async () => {
   vi.stubGlobal('fetch', async () => { throw new TypeError('network'); });
   const result = await client.api('/a');
-  expect(result).toMatchObject({ ok: false, status: 0, error: { code: 'NETWORK_ERROR' } });
+  expect(result).toMatchObject({ ok: false, status: 0, error: { code: 'NETWORK_ERROR', request: 'GET /a' } });
 });
 
 it('успех без JSON считается ошибкой', async () => {

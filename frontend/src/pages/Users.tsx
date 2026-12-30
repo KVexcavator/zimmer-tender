@@ -29,7 +29,7 @@ export function Users() {
   const { data: users, error, reload } = useLoad<User[]>('/api/admin/users');
   const [action, setAction] = useState<Action | null>(null);
 
-  if (error) return <ErrorAlert error={error} />;
+  if (error) return <ErrorAlert error={error} onRetry={reload} />;
   if (!users) return <Typography>Загрузка…</Typography>;
 
   const close = () => setAction(null);

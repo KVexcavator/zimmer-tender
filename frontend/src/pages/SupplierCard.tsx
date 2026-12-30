@@ -17,7 +17,7 @@ export function SupplierCard() {
   const { data: supplier, error, reload } = useLoad<Supplier>(`/api/suppliers/${id}`);
   const [decision, setDecision] = useState<Decision | null>(null);
 
-  if (error) return <ErrorAlert error={error} />;
+  if (error) return <ErrorAlert error={error} onRetry={reload} />;
   if (!supplier) return <Typography>Загрузка…</Typography>;
 
   const rows = [

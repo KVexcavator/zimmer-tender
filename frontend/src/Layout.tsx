@@ -1,10 +1,16 @@
 import { AppBar, Box, Button, Container, Toolbar, Typography } from '@mui/material';
-import { NavLink, Outlet } from 'react-router-dom';
+import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { ROLE_LABELS, menuFor } from './access';
+import { ErrorAlert } from './errors/ErrorAlert';
+import { PageBoundary } from './errors/PageBoundary';
+import { LOGOUT_FAILED } from './errors/texts';
+import { useRequest } from './errors/useForm';
 import { useSession } from './session';
 
 export function Layout() {
   const { me, logout } = useSession();
+  const { pathname } = useLocation();
+  const { busy, error, run } = useRequest();
   return (
     <>
       <AppBar position="static">
@@ -30,13 +36,14 @@ export function Layout() {
               {!me.must_change_password && (
                 <Button component={NavLink} to="/password" color="inherit">Сменить пароль</Button>
               )}
-              <Button color="inherit" onClick={logout}>Выйти</Button>
+              <Button color="inherit" disabled={busy} onClick={() => run(logout())}>Выйти</Button>
             </>
           )}
         </Toolbar>
       </AppBar>
       <Container maxWidth="md" sx={{ py: 4 }}>
-        <Outlet />
+        {me && error && <Box sx={{ mb: 2 }}><ErrorAlert title={LOGOUT_FAILED} error={error} /></Box>}
+        <PageBoundary key={pathname}><Outlet /></PageBoundary>
       </Container>
     </>
   );

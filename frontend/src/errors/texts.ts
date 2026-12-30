@@ -18,7 +18,7 @@ export const SERVER_TEXTS = {
   UNAUTHORIZED: 'Сессия завершена, войдите снова',
   ACCOUNT_DISABLED: 'Учётная запись отключена',
   INVALID_CREDENTIALS: 'Неверный email или пароль',
-  FORBIDDEN: 'Недостаточно прав',
+  FORBIDDEN: 'Нет доступа',
   PASSWORD_CHANGE_REQUIRED: 'Смените пароль, чтобы продолжить',
   USER_NOT_FOUND: 'Пользователь не найден',
   SUPPLIER_NOT_FOUND: 'Поставщик не найден',
@@ -38,8 +38,24 @@ export const SERVER_TEXTS = {
 /** Ошибки, которые возникают в браузере. */
 export const CLIENT_TEXTS = {
   NETWORK_ERROR: 'Нет связи с сервисом. Проверьте интернет и попробуйте ещё раз',
+  PAGE_CRASHED: 'Страница не открылась',
   COPY_FAILED: 'Не удалось скопировать, выделите текст вручную',
   PASSWORDS_DIFFER: 'Пароли не совпадают',
+} as const;
+
+/** Добавка к сбою на сервере: по номеру причину находят в журнале сбоев. */
+export const REPORT_NUMBER = 'Сообщите номер {id}';
+
+/** Заголовок над ошибкой, если выход не дошёл до сервера. */
+export const LOGOUT_FAILED = 'Вы не вышли из системы';
+
+/** Подписи технических подробностей, их видит только администратор. */
+export const DETAIL_LABELS = {
+  code: 'Код',
+  requestId: 'Номер обращения',
+  at: 'Время',
+  request: 'Адрес',
+  details: 'Ошибка',
 } as const;
 
 /** Коды ошибок полей. Числа из ответа подставляются вместо `{имя}`. */

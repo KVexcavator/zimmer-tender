@@ -5,15 +5,22 @@ import App from './App';
 import { PAGES, access, menuFor } from './access';
 import type { Access, Role } from './access';
 import type { Me } from './api';
+import { clientError } from './errors/appError';
 import { SessionContext } from './session';
+import type { Session } from './session';
 import { DECISIONS } from './supplier';
 
 function user(role: Role, mustChange = false): Me {
   return { id: 1, email: 'a@example.kz', full_name: 'Тест', role, must_change_password: mustChange };
 }
 
+const SESSION: Session = {
+  me: null, loading: false, startError: null, loggedOut: false,
+  connect: async () => {}, reload: async () => null, logout: async () => ({ ok: true, status: 200, body: null }),
+};
+
 function render(me: Me | null, path: string) {
-  const session = { me, loading: false, loggedOut: false, reload: async () => {}, logout: async () => {} };
+  const session = { ...SESSION, me };
   return renderToString(
     <SessionContext value={session}>
       <MemoryRouter initialEntries={[path]}><App /></MemoryRouter>
@@ -91,4 +98,15 @@ describe('меню', () => {
 it('решения менеджера совпадают с переходами сервера', () => {
   const pairs = Object.entries(DECISIONS).flatMap(([from, items]) => items.map((item) => `${from} -> ${item.status}`));
   expect(pairs.sort()).toEqual(['accredited -> blocked', 'blocked -> accredited', 'pending -> accredited', 'pending -> rejected']);
+});
+
+it('сервис недоступен при открытии: не страница входа, а сообщение с повтором', () => {
+  const html = renderToString(
+    <SessionContext value={{ ...SESSION, startError: clientError('NETWORK_ERROR') }}>
+      <MemoryRouter><App /></MemoryRouter>
+    </SessionContext>,
+  );
+  expect(html).toContain('Нет связи с сервисом');
+  expect(html).toContain('Повторить');
+  expect(html).not.toContain('Войти');
 });

@@ -9,7 +9,7 @@ import { useLoad } from '../useLoad';
 
 export function Home() {
   const { me } = useSession();
-  const { data: supplier, error } = useLoad<Supplier>(me?.role === 'supplier' ? '/api/supplier/profile' : null);
+  const { data: supplier, error, reload } = useLoad<Supplier>(me?.role === 'supplier' ? '/api/supplier/profile' : null);
 
   if (!me) return null;
   return (
@@ -18,7 +18,7 @@ export function Home() {
         <Stack spacing={2} sx={{ alignItems: 'flex-start' }}>
           <Typography variant="h5" component="h1">Добро пожаловать, {me.full_name}</Typography>
           <Typography>Роль: {ROLE_LABELS[me.role]}</Typography>
-          <ErrorAlert error={error} />
+          <ErrorAlert error={error} onRetry={reload} />
           {supplier && <StatusChip status={supplier.status} />}
           {supplier?.status === 'incomplete' && (
             <Alert severity="info" action={<Button component={Link} to="/profile" color="inherit" size="small">Заполнить</Button>}>

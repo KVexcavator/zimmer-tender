@@ -13,7 +13,7 @@ const EMPTY = { current_password: '', password: '', repeat: '' };
 export function Password() {
   const { me, reload } = useSession();
   const navigate = useNavigate();
-  const { busy, error, run, values, setValues, field } = useForm(EMPTY);
+  const { busy, error, setError, run, values, setValues, field } = useForm(EMPTY);
   const [changed, setChanged] = useState(false);
   const forced = me?.must_change_password ?? false;
   const mismatch = values.repeat !== '' && values.repeat !== values.password;
@@ -26,8 +26,9 @@ export function Password() {
     return run(api('/api/auth/password', { method: 'POST', body: JSON.stringify({ current_password, password }) }), async () => {
       setValues(EMPTY);
       setChanged(true);
-      await reload();
-      if (forced) navigate('/', { replace: true });
+      const problem = await reload();
+      setError(problem);
+      if (forced && !problem) navigate('/', { replace: true });
     });
   }
 

@@ -8,10 +8,10 @@ import type { Supplier, SupplierStatus } from '../supplier';
 import { useLoad } from '../useLoad';
 
 export function Suppliers() {
-  const { data: suppliers, error } = useLoad<Supplier[]>('/api/suppliers');
+  const { data: suppliers, error, reload } = useLoad<Supplier[]>('/api/suppliers');
   const [filter, setFilter] = useState<SupplierStatus | 'all'>('all');
 
-  if (error) return <ErrorAlert error={error} />;
+  if (error) return <ErrorAlert error={error} onRetry={reload} />;
   if (!suppliers) return <Typography>Загрузка…</Typography>;
   const shown = suppliers.filter((supplier) => filter === 'all' || supplier.status === filter);
 

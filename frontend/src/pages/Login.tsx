@@ -35,7 +35,7 @@ export function Login() {
     }
     return run(api<{ access_token: string }>('/api/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) }, false), async (body) => {
       setAccessToken(body.access_token);
-      await reload();
+      setError(await reload());
     });
   }
 

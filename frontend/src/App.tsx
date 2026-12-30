@@ -1,9 +1,10 @@
 import type { ReactNode } from 'react';
-import { Typography } from '@mui/material';
+import { Container, Typography } from '@mui/material';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { Layout } from './Layout';
 import { PAGES, access } from './access';
 import type { PagePath } from './access';
+import { ErrorAlert } from './errors/ErrorAlert';
 import { Home } from './pages/Home';
 import { Login } from './pages/Login';
 import { Message } from './pages/Message';
@@ -35,8 +36,9 @@ function Guard({ path }: { path: PagePath }) {
 }
 
 export default function App() {
-  const { loading } = useSession();
+  const { loading, startError, connect } = useSession();
   if (loading) return <Typography sx={{ p: 4 }}>Загрузка…</Typography>;
+  if (startError) return <Container maxWidth="sm" sx={{ py: 4 }}><ErrorAlert error={startError} onRetry={connect} /></Container>;
   return (
     <Routes>
       <Route element={<Layout />}>

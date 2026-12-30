@@ -1,4 +1,4 @@
-import { CLIENT_TEXTS, FIELD_TEXTS, NAMED_FIELD_TEXTS, SERVER_TEXTS } from './texts';
+import { CLIENT_TEXTS, DETAIL_LABELS, FIELD_TEXTS, NAMED_FIELD_TEXTS, REPORT_NUMBER, SERVER_TEXTS } from './texts';
 
 type ServerCode = keyof typeof SERVER_TEXTS;
 type ClientCode = keyof typeof CLIENT_TEXTS;
@@ -12,10 +12,25 @@ export type AppError = {
   fields: Record<string, FieldProblem>;
   /** Номер обращения, если ответил наш сервер. */
   requestId: string | null;
+  at: Date;
+  /** Метод и адрес запроса или адрес страницы. */
+  request: string | null;
+  /** Текст ошибки JavaScript. */
+  details: string | null;
 };
 
-export function clientError(code: ClientCode): AppError {
-  return { code, fields: {}, requestId: null };
+export function clientError(code: ClientCode, about: { request?: string; details?: string } = {}): AppError {
+  return { code, fields: {}, requestId: null, at: new Date(), request: about.request ?? null, details: about.details ?? null };
+}
+
+/** Исключение в коде интерфейса. */
+export function crashError(thrown: unknown): AppError {
+  return clientError('PAGE_CRASHED', { request: globalThis.location?.pathname, details: String(thrown) });
+}
+
+/** Сломалось у нас или пропала связь: пользователь не виноват, повтор может помочь. */
+export function isFailure({ code }: AppError): boolean {
+  return ['INTERNAL_ERROR', 'SERVICE_UNAVAILABLE', 'NETWORK_ERROR', 'PAGE_CRASHED'].includes(code);
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -34,7 +49,7 @@ function codeByStatus(status: number): ServerCode {
   }
 }
 
-export function serverError(status: number, body: unknown): AppError {
+export function serverError(status: number, body: unknown, request: string | null = null): AppError {
   const answer = isObject(body) ? body : {};
   const known = typeof answer.code === 'string' && Object.hasOwn(SERVER_TEXTS, answer.code);
   const fields: AppError['fields'] = {};
@@ -45,11 +60,25 @@ export function serverError(status: number, body: unknown): AppError {
     code: known ? answer.code as ServerCode : codeByStatus(status),
     fields,
     requestId: typeof answer.request_id === 'string' ? answer.request_id : null,
+    at: new Date(),
+    request,
+    details: null,
   };
 }
 
 export function errorText(error: AppError): string {
-  return { ...SERVER_TEXTS, ...CLIENT_TEXTS }[error.code];
+  const text = { ...SERVER_TEXTS, ...CLIENT_TEXTS }[error.code];
+  if (error.code !== 'INTERNAL_ERROR' || !error.requestId) return text;
+  return `${text}. ${REPORT_NUMBER.replace('{id}', error.requestId)}`;
+}
+
+/** Строки для администратора. Время в UTC, как в журнале сбоев и выводе контейнера. */
+export function errorDetails(error: AppError): string[] {
+  const at = `${error.at.toISOString().slice(0, 19).replace('T', ' ')} UTC`;
+  const values = { ...error, at };
+  return (Object.keys(DETAIL_LABELS) as (keyof typeof DETAIL_LABELS)[])
+    .filter((key) => values[key])
+    .map((key) => `${DETAIL_LABELS[key]}: ${values[key]}`);
 }
 
 /** Текст ошибки поля или `undefined`, если с полем всё в порядке. */

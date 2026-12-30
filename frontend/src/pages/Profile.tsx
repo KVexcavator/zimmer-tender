@@ -21,7 +21,7 @@ export function Profile() {
     setForm({ name: name ?? '', bin: bin ?? '', address, phone, contact_person });
   }, [supplier, setForm]);
 
-  if (loadError) return <ErrorAlert error={loadError} />;
+  if (loadError) return <ErrorAlert error={loadError} onRetry={reload} />;
   if (!supplier) return <Typography>Загрузка…</Typography>;
 
   const blocked = supplier.status === 'blocked';
