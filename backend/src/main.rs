@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 use app::{AppState, Config, Storage, db};
 use clap::{Parser, Subcommand};
 

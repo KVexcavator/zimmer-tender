@@ -1,13 +1,17 @@
+use std::any::Any;
+
 use axum::{
     Json, Router,
     extract::State,
     http::StatusCode,
+    response::{IntoResponse, Response},
     routing::{get, patch, post},
 };
 use serde::Serialize;
+use tower_http::catch_panic::CatchPanicLayer;
 use utoipa::{OpenApi, ToSchema};
 
-use crate::{AppState, storage::Storage};
+use crate::{AppState, error::ApiError, storage::Storage};
 
 #[derive(Clone)]
 pub struct HealthState {
@@ -69,8 +73,22 @@ async fn openapi() -> Json<utoipa::openapi::OpenApi> {
     Json(crate::openapi::ApiDoc::openapi())
 }
 
+/// Паника в обработчике превращается в обычный ответ `500`, сервер работает дальше.
+pub fn catch_panics(router: Router) -> Router {
+    router.layer(CatchPanicLayer::custom(panic_response))
+}
+
+fn panic_response(panic: Box<dyn Any + Send>) -> Response {
+    let text = panic
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| panic.downcast_ref::<&str>().copied())
+        .unwrap_or("неизвестная причина");
+    ApiError::internal(format!("паника: {text}")).into_response()
+}
+
 pub fn router(state: AppState) -> Router {
-    Router::new()
+    let routes = Router::new()
         .route("/api/health", get(health))
         .route("/api/openapi.json", get(openapi))
         .route("/api/auth/register", post(crate::auth::register))
@@ -101,5 +119,6 @@ pub fn router(state: AppState) -> Router {
             "/api/admin/users/{id}/reset-password",
             post(crate::admin::reset_password),
         )
-        .with_state(state)
+        .with_state(state);
+    catch_panics(routes)
 }

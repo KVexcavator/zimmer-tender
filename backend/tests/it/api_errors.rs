@@ -1,5 +1,9 @@
-use app::{AppState, Storage, auth::hash_password, http::router};
-use axum::{body::Body, http::Request};
+use app::{
+    AppState, Storage,
+    auth::hash_password,
+    http::{catch_panics, router},
+};
+use axum::{Router, body::Body, http::Request, routing::get};
 use serde_json::Value;
 use sqlx::PgPool;
 use tower::ServiceExt;
@@ -97,4 +101,44 @@ async fn api_errors_lost_database_is_temporary(pool: PgPool) {
 
     let (status, body) = login(&state, "c@example.kz").await;
     assert_eq!((status, code(&body)), (503, "SERVICE_UNAVAILABLE".into()));
+}
+
+#[tokio::test]
+async fn api_errors_panic_does_not_stop_server() {
+    async fn fail() -> &'static str {
+        panic!("secret {}", 1)
+    }
+    let app = catch_panics(
+        Router::new()
+            .route("/fail", get(fail))
+            .route("/ok", get(|| async { "ok" })),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await });
+
+    // Одно соединение на оба запроса: после паники оно должно остаться живым.
+    let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
+    let first = exchange(&mut stream, "/fail", "}").await;
+    assert!(first.starts_with("HTTP/1.1 500"), "{first}");
+    assert!(first.contains(r#""code":"INTERNAL_ERROR""#), "{first}");
+    assert!(!first.contains("secret"), "причина в ответе: {first}");
+    let second = exchange(&mut stream, "/ok", "\r\n\r\nok").await;
+    assert!(second.starts_with("HTTP/1.1 200"), "{second}");
+    server.abort();
+}
+
+/// Отправляет запрос и читает ответ до ожидаемого конца.
+async fn exchange(stream: &mut tokio::net::TcpStream, path: &str, end: &str) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let request = format!("GET {path} HTTP/1.1\r\nHost: test\r\n\r\n");
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut answer = String::new();
+    while !answer.ends_with(end) {
+        let mut buffer = [0; 1024];
+        let size = stream.read(&mut buffer).await.unwrap();
+        assert!(size > 0, "соединение закрыто: {answer}");
+        answer.push_str(std::str::from_utf8(&buffer[..size]).unwrap());
+    }
+    answer
 }

@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 pub mod admin;
 mod audit;
 pub mod auth;
@@ -6,6 +5,7 @@ pub mod config;
 pub mod db;
 mod error;
 pub mod http;
+#[expect(dead_code, reason = "деньги нужны закупкам, их ещё нет")]
 mod money;
 pub mod openapi;
 pub mod seed;

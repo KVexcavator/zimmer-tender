@@ -19,6 +19,7 @@
 ## Проверки и правки
 
 - Backend проверяется `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test`.
+- Рабочий код не паникует и не теряет ошибки: `unwrap`, `expect`, `panic!`, обращение по индексу и `map_err(|_| ...)` запрещены в `[lints.clippy]` файла `backend/Cargo.toml`. Исключение: `#[expect(..., reason = "...")]`. В тестах `unwrap` разрешён.
 - Frontend собирается через `npm run build` в Node.js 24 образе Docker.
 - Docker Compose проверяется командой `docker compose config --quiet`.
 - Исправлены права PostgreSQL 18, синтаксис журнала и readiness-период SeaweedFS.
