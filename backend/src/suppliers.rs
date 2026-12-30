@@ -1,6 +1,6 @@
 use crate::AppState;
 use crate::auth::{ManagerAccess, ManagerOrAdminAccess, SupplierAccess};
-use crate::openapi::ErrorResponse;
+use crate::error::{ApiError, ErrorResponse, FieldErrors};
 use axum::{
     Json,
     extract::{Path, State},
@@ -21,6 +21,11 @@ pub struct SupplierView {
     phone: String,
     contact_person: String,
     status: String,
+    /// Причина последнего решения менеджера.
+    decision_reason: Option<String>,
+    /// Имя и email того, кто зарегистрировал поставщика.
+    user_name: String,
+    user_email: String,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -44,6 +49,14 @@ pub struct SupplierStatusResponse {
     status: String,
 }
 
+macro_rules! select_view {
+    () => {
+        "SELECT s.id,s.name,s.bin,s.address,s.phone,s.contact_person,s.status,s.decision_reason, \
+         u.full_name AS user_name,u.email AS user_email \
+         FROM suppliers s JOIN users u ON u.id=s.user_id"
+    };
+}
+
 fn row_view(row: &sqlx::postgres::PgRow) -> Result<SupplierView, sqlx::Error> {
     Ok(SupplierView {
         id: row.try_get("id")?,
@@ -53,31 +66,10 @@ fn row_view(row: &sqlx::postgres::PgRow) -> Result<SupplierView, sqlx::Error> {
         phone: row.try_get("phone")?,
         contact_person: row.try_get("contact_person")?,
         status: row.try_get("status")?,
+        decision_reason: row.try_get("decision_reason")?,
+        user_name: row.try_get("user_name")?,
+        user_email: row.try_get("user_email")?,
     })
-}
-
-fn database_error() -> Response {
-    (
-        StatusCode::INTERNAL_SERVER_ERROR,
-        Json(serde_json::json!({"code":"DATABASE_ERROR","message":"database error"})),
-    )
-        .into_response()
-}
-
-fn conflict(message: &str) -> Response {
-    (
-        StatusCode::CONFLICT,
-        Json(serde_json::json!({"code":"CONFLICT","message":message})),
-    )
-        .into_response()
-}
-
-fn supplier_not_found() -> Response {
-    (
-        StatusCode::NOT_FOUND,
-        Json(serde_json::json!({"code":"NOT_FOUND","message":"supplier not found"})),
-    )
-        .into_response()
 }
 
 #[utoipa::path(
@@ -95,31 +87,17 @@ fn supplier_not_found() -> Response {
 )]
 pub async fn profile(State(state): State<AppState>, access: SupplierAccess) -> Response {
     let user = access.0;
-    let row = sqlx::query(
-        "SELECT id,name,bin,address,phone,contact_person,status FROM suppliers WHERE user_id=$1",
-    )
-    .bind(user.id)
-    .fetch_optional(&state.pool)
-    .await;
+    let row = sqlx::query(concat!(select_view!(), " WHERE s.user_id=$1"))
+        .bind(user.id)
+        .fetch_optional(&state.pool)
+        .await;
     match row {
         Ok(Some(row)) => match row_view(&row) {
             Ok(v) => (StatusCode::OK, Json(v)).into_response(),
-            Err(_) => (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(serde_json::json!({"code":"DATABASE_ERROR","message":"database error"})),
-            )
-                .into_response(),
+            Err(_) => ApiError::database().into_response(),
         },
-        Ok(None) => (
-            StatusCode::NOT_FOUND,
-            Json(serde_json::json!({"code":"NOT_FOUND","message":"supplier profile not found"})),
-        )
-            .into_response(),
-        Err(_) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({"code":"DATABASE_ERROR","message":"database unavailable"})),
-        )
-            .into_response(),
+        Ok(None) => ApiError::not_found("Профиль поставщика не найден").into_response(),
+        Err(_) => ApiError::database().into_response(),
     }
 }
 
@@ -146,27 +124,25 @@ pub async fn update_profile(
     Json(body): Json<SupplierProfileUpdate>,
 ) -> Response {
     let user = access.0;
-    if body.name.trim().is_empty() {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(
-                serde_json::json!({"code":"VALIDATION_ERROR","message":"company name is required"}),
-            ),
-        )
-            .into_response();
-    }
-    if body.bin.len() != 12 || !body.bin.chars().all(|c| c.is_ascii_digit()) {
-        return (StatusCode::BAD_REQUEST,Json(serde_json::json!({"code":"VALIDATION_ERROR","message":"BIN must contain 12 digits"}))).into_response();
+    let mut errors = FieldErrors::default();
+    errors.require(
+        !body.name.trim().is_empty(),
+        "name",
+        "Укажите название компании",
+    );
+    errors.require(
+        body.bin.len() == 12 && body.bin.chars().all(|c| c.is_ascii_digit()),
+        "bin",
+        "БИН должен содержать 12 цифр",
+    );
+    if let Err(error) = errors.finish() {
+        return error.into_response();
     }
 
     let mut tx = match state.pool.begin().await {
         Ok(v) => v,
         Err(_) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(serde_json::json!({"code":"DATABASE_ERROR","message":"database unavailable"})),
-            )
-                .into_response();
+            return ApiError::database().into_response();
         }
     };
     let current =
@@ -176,8 +152,8 @@ pub async fn update_profile(
             .await
         {
             Ok(Some(row)) => row,
-            Ok(None) => return supplier_not_found(),
-            Err(_) => return database_error(),
+            Ok(None) => return ApiError::not_found("Поставщик не найден").into_response(),
+            Err(_) => return ApiError::database().into_response(),
         };
     let (Ok(id), Ok(old_status), Ok(old_name), Ok(old_bin)) = (
         current.try_get::<i64, _>("id"),
@@ -185,12 +161,14 @@ pub async fn update_profile(
         current.try_get::<Option<String>, _>("name"),
         current.try_get::<Option<String>, _>("bin"),
     ) else {
-        return database_error();
+        return ApiError::database().into_response();
     };
     let (name, bin) = (body.name.trim(), body.bin.as_str());
     let company_changed = old_name.as_deref() != Some(name) || old_bin.as_deref() != Some(bin);
     let status = match old_status.as_str() {
-        "blocked" => return conflict("blocked profile cannot be edited"),
+        "blocked" => {
+            return ApiError::conflict("Профиль заблокирован, изменить его нельзя").into_response();
+        }
         "incomplete" | "rejected" => "pending",
         "accredited" if company_changed => "pending",
         other => other,
@@ -215,9 +193,11 @@ pub async fn update_profile(
     match result {
         Ok(_) => {}
         Err(sqlx::Error::Database(e)) if e.is_unique_violation() => {
-            return conflict("BIN already exists");
+            return ApiError::conflict("Этот БИН уже зарегистрирован")
+                .on_field("bin")
+                .into_response();
         }
-        Err(_) => return database_error(),
+        Err(_) => return ApiError::database().into_response(),
     }
     if crate::audit::record(
         &mut tx,
@@ -235,7 +215,7 @@ pub async fn update_profile(
     .is_err()
         || tx.commit().await.is_err()
     {
-        return database_error();
+        return ApiError::database().into_response();
     }
     (
         StatusCode::OK,
@@ -263,21 +243,15 @@ pub async fn list_suppliers(
     State(state): State<AppState>,
     _access: ManagerOrAdminAccess,
 ) -> Response {
-    let rows = sqlx::query(
-        "SELECT id,name,bin,address,phone,contact_person,status FROM suppliers ORDER BY id",
-    )
-    .fetch_all(&state.pool)
-    .await;
+    let rows = sqlx::query(concat!(select_view!(), " ORDER BY s.id"))
+        .fetch_all(&state.pool)
+        .await;
     match rows {
         Ok(rows) => match rows.iter().map(row_view).collect::<Result<Vec<_>, _>>() {
             Ok(out) => (StatusCode::OK, Json(out)).into_response(),
-            Err(_) => database_error(),
+            Err(_) => ApiError::database().into_response(),
         },
-        Err(_) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({"code":"DATABASE_ERROR","message":"database unavailable"})),
-        )
-            .into_response(),
+        Err(_) => ApiError::database().into_response(),
     }
 }
 
@@ -300,31 +274,17 @@ pub async fn supplier_detail(
     _access: ManagerOrAdminAccess,
     Path(id): Path<i64>,
 ) -> Response {
-    let row = sqlx::query(
-        "SELECT id,name,bin,address,phone,contact_person,status FROM suppliers WHERE id=$1",
-    )
-    .bind(id)
-    .fetch_optional(&state.pool)
-    .await;
+    let row = sqlx::query(concat!(select_view!(), " WHERE s.id=$1"))
+        .bind(id)
+        .fetch_optional(&state.pool)
+        .await;
     match row {
         Ok(Some(row)) => match row_view(&row) {
             Ok(v) => (StatusCode::OK, Json(v)).into_response(),
-            Err(_) => (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(serde_json::json!({"code":"DATABASE_ERROR","message":"database error"})),
-            )
-                .into_response(),
+            Err(_) => ApiError::database().into_response(),
         },
-        Ok(None) => (
-            StatusCode::NOT_FOUND,
-            Json(serde_json::json!({"code":"NOT_FOUND","message":"supplier not found"})),
-        )
-            .into_response(),
-        Err(_) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({"code":"DATABASE_ERROR","message":"database unavailable"})),
-        )
-            .into_response(),
+        Ok(None) => ApiError::not_found("Поставщик не найден").into_response(),
+        Err(_) => ApiError::database().into_response(),
     }
 }
 
@@ -354,21 +314,15 @@ pub async fn decide(
 ) -> Response {
     let user = access.0;
     if body.reason.trim().is_empty() {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({"code":"VALIDATION_ERROR","message":"reason is required"})),
-        )
+        return ApiError::validation("Укажите причину решения")
+            .on_field("reason")
             .into_response();
     }
 
     let mut tx = match state.pool.begin().await {
         Ok(v) => v,
         Err(_) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(serde_json::json!({"code":"DATABASE_ERROR","message":"database unavailable"})),
-            )
-                .into_response();
+            return ApiError::database().into_response();
         }
     };
     let current: String =
@@ -378,8 +332,8 @@ pub async fn decide(
             .await
         {
             Ok(Some(v)) => v,
-            Ok(None) => return supplier_not_found(),
-            Err(_) => return database_error(),
+            Ok(None) => return ApiError::not_found("Поставщик не найден").into_response(),
+            Err(_) => return ApiError::database().into_response(),
         };
     let valid = matches!(
         (current.as_str(), body.status.as_str()),
@@ -388,7 +342,10 @@ pub async fn decide(
             | ("blocked", "accredited")
     );
     if !valid {
-        return conflict("invalid status transition");
+        return ApiError::conflict(
+            "Такое решение недоступно для текущего статуса, обновите страницу",
+        )
+        .into_response();
     }
     let updated = sqlx::query(
         "UPDATE suppliers SET status=$1,decision_reason=$2,decided_by=$3,decided_at=now() \
@@ -417,7 +374,7 @@ pub async fn decide(
         .is_err()
         || tx.commit().await.is_err()
     {
-        return database_error();
+        return ApiError::database().into_response();
     }
     (
         StatusCode::OK,

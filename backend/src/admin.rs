@@ -1,6 +1,6 @@
 use crate::AppState;
 use crate::auth::AdminAccess;
-use crate::openapi::ErrorResponse;
+use crate::error::{ApiError, ErrorResponse, FieldErrors};
 use axum::{
     Json,
     extract::{Path, State},
@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 // `supplier` появляется только через регистрацию вместе с профилем поставщика.
 const ASSIGNABLE_ROLES: [&str; 4] = ["admin", "manager", "expert", "approver"];
-const ROLE_MESSAGE: &str = "role must be one of: admin, manager, expert, approver";
+const ROLE_MESSAGE: &str = "Выберите роль сотрудника";
 
 #[derive(Serialize, ToSchema)]
 pub struct UserView {
@@ -62,38 +62,6 @@ fn row_to_user(row: &sqlx::postgres::PgRow) -> Result<UserView, sqlx::Error> {
     })
 }
 
-fn db_error(message: &str) -> Response {
-    (
-        StatusCode::INTERNAL_SERVER_ERROR,
-        Json(serde_json::json!({"code":"DATABASE_ERROR","message":message})),
-    )
-        .into_response()
-}
-
-fn validation_error(message: &str) -> Response {
-    (
-        StatusCode::BAD_REQUEST,
-        Json(serde_json::json!({"code":"VALIDATION_ERROR","message":message})),
-    )
-        .into_response()
-}
-
-fn conflict_error(message: &str) -> Response {
-    (
-        StatusCode::CONFLICT,
-        Json(serde_json::json!({"code":"CONFLICT","message":message})),
-    )
-        .into_response()
-}
-
-fn not_found() -> Response {
-    (
-        StatusCode::NOT_FOUND,
-        Json(serde_json::json!({"code":"NOT_FOUND","message":"user not found"})),
-    )
-        .into_response()
-}
-
 async fn revoke_refresh_tokens(
     conn: &mut sqlx::PgConnection,
     user_id: i64,
@@ -128,9 +96,9 @@ pub async fn list_users(State(state): State<AppState>, _access: AdminAccess) -> 
     match rows {
         Ok(rows) => match rows.iter().map(row_to_user).collect::<Result<Vec<_>, _>>() {
             Ok(out) => (StatusCode::OK, Json(out)).into_response(),
-            Err(_) => db_error("database error"),
+            Err(_) => ApiError::database().into_response(),
         },
-        Err(_) => db_error("database unavailable"),
+        Err(_) => ApiError::database().into_response(),
     }
 }
 
@@ -156,32 +124,29 @@ pub async fn create_user(
     Json(body): Json<CreateUserRequest>,
 ) -> Response {
     let admin = access.0;
-    if !ASSIGNABLE_ROLES.contains(&body.role.as_str()) {
-        return validation_error(ROLE_MESSAGE);
-    }
-
     let email = body.email.trim().to_lowercase();
-    if email.is_empty() {
-        return validation_error("email cannot be empty");
-    }
-
     let full_name = body.full_name.trim().to_string();
-    if full_name.is_empty() {
-        return validation_error("full_name cannot be empty");
-    }
-
-    if body.password.len() < 8 {
-        return validation_error("password must be at least 8 characters");
+    let mut errors = FieldErrors::default();
+    errors.email(&email);
+    errors.require(!full_name.is_empty(), "full_name", "Укажите имя");
+    errors.password(&body.password);
+    errors.require(
+        ASSIGNABLE_ROLES.contains(&body.role.as_str()),
+        "role",
+        ROLE_MESSAGE,
+    );
+    if let Err(error) = errors.finish() {
+        return error.into_response();
     }
 
     let hash = match crate::auth::hash_password(&body.password) {
         Ok(v) => v,
-        Err(e) => return validation_error(&e),
+        Err(e) => return ApiError::validation(&e).into_response(),
     };
 
     let mut tx = match state.pool.begin().await {
         Ok(v) => v,
-        Err(_) => return db_error("database unavailable"),
+        Err(_) => return ApiError::database().into_response(),
     };
 
     let result = sqlx::query(
@@ -199,14 +164,16 @@ pub async fn create_user(
     let row = match result {
         Ok(row) => row,
         Err(sqlx::Error::Database(e)) if e.is_unique_violation() => {
-            return conflict_error("email already exists");
+            return ApiError::conflict("Этот email уже занят")
+                .on_field("email")
+                .into_response();
         }
-        Err(_) => return db_error("database error"),
+        Err(_) => return ApiError::database().into_response(),
     };
 
     let user = match row_to_user(&row) {
         Ok(v) => v,
-        Err(_) => return db_error("database error"),
+        Err(_) => return ApiError::database().into_response(),
     };
 
     if crate::audit::record(
@@ -221,11 +188,11 @@ pub async fn create_user(
     .await
     .is_err()
     {
-        return db_error("database error");
+        return ApiError::database().into_response();
     }
 
     if tx.commit().await.is_err() {
-        return db_error("database error");
+        return ApiError::database().into_response();
     }
 
     (StatusCode::CREATED, Json(user)).into_response()
@@ -263,31 +230,33 @@ pub async fn update_user(
     let is_active = body.is_active;
 
     if email.is_none() && full_name.is_none() && role.is_none() && is_active.is_none() {
-        return validation_error("no fields to update");
+        return ApiError::validation("Нет изменений").into_response();
     }
-    if email.as_deref() == Some("") {
-        return validation_error("email cannot be empty");
+    let mut errors = FieldErrors::default();
+    if let Some(email) = &email {
+        errors.email(email);
     }
-    if full_name.as_deref() == Some("") {
-        return validation_error("full_name cannot be empty");
+    if let Some(full_name) = &full_name {
+        errors.require(!full_name.is_empty(), "full_name", "Укажите имя");
     }
-    if let Some(role) = role.as_deref()
-        && !ASSIGNABLE_ROLES.contains(&role)
-    {
-        return validation_error(ROLE_MESSAGE);
+    if let Some(role) = role.as_deref() {
+        errors.require(ASSIGNABLE_ROLES.contains(&role), "role", ROLE_MESSAGE);
+    }
+    if let Err(error) = errors.finish() {
+        return error.into_response();
     }
     if admin.id == id {
         if is_active == Some(false) {
-            return conflict_error("cannot disable yourself");
+            return ApiError::conflict("Нельзя отключить самого себя").into_response();
         }
         if role.as_deref().is_some_and(|role| role != admin.role) {
-            return conflict_error("cannot change your own role");
+            return ApiError::conflict("Нельзя изменить свою роль").into_response();
         }
     }
 
     let mut tx = match state.pool.begin().await {
         Ok(v) => v,
-        Err(_) => return db_error("database unavailable"),
+        Err(_) => return ApiError::database().into_response(),
     };
 
     let current = sqlx::query(
@@ -300,16 +269,16 @@ pub async fn update_user(
     let current = match current {
         Ok(Some(row)) => match row_to_user(&row) {
             Ok(v) => v,
-            Err(_) => return db_error("database error"),
+            Err(_) => return ApiError::database().into_response(),
         },
         Ok(None) => {
-            return not_found();
+            return ApiError::not_found("Пользователь не найден").into_response();
         }
-        Err(_) => return db_error("database error"),
+        Err(_) => return ApiError::database().into_response(),
     };
 
     if current.role == "supplier" && role.is_some() {
-        return conflict_error("supplier role cannot be changed");
+        return ApiError::conflict("Роль поставщика изменить нельзя").into_response();
     }
 
     let result = sqlx::query(
@@ -327,16 +296,18 @@ pub async fn update_user(
     let user = match result {
         Ok(row) => match row_to_user(&row) {
             Ok(v) => v,
-            Err(_) => return db_error("database error"),
+            Err(_) => return ApiError::database().into_response(),
         },
         Err(sqlx::Error::Database(e)) if e.is_unique_violation() => {
-            return conflict_error("email already exists");
+            return ApiError::conflict("Этот email уже занят")
+                .on_field("email")
+                .into_response();
         }
-        Err(_) => return db_error("database error"),
+        Err(_) => return ApiError::database().into_response(),
     };
 
     if !user.is_active && revoke_refresh_tokens(&mut tx, id).await.is_err() {
-        return db_error("database error");
+        return ApiError::database().into_response();
     }
 
     if crate::audit::record(
@@ -356,11 +327,11 @@ pub async fn update_user(
     .await
     .is_err()
     {
-        return db_error("database error");
+        return ApiError::database().into_response();
     }
 
     if tx.commit().await.is_err() {
-        return db_error("database error");
+        return ApiError::database().into_response();
     }
 
     (StatusCode::OK, Json(user)).into_response()
@@ -389,24 +360,26 @@ pub async fn reset_password(
 ) -> Response {
     let admin = access.0;
     if admin.id == id {
-        return conflict_error("use password change for your own account");
+        return ApiError::conflict("Свой пароль меняйте на странице «Смена пароля»")
+            .into_response();
     }
 
     let temporary_password = Uuid::new_v4().simple().to_string();
     let hash = match crate::auth::hash_password(&temporary_password) {
         Ok(v) => v,
         Err(_) => {
-            return (
+            return ApiError::new(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                Json(serde_json::json!({"code":"INTERNAL_ERROR","message":"password hashing failed"})),
+                "INTERNAL_ERROR",
+                "Не удалось создать пароль",
             )
-                .into_response();
+            .into_response();
         }
     };
 
     let mut tx = match state.pool.begin().await {
         Ok(v) => v,
-        Err(_) => return db_error("database unavailable"),
+        Err(_) => return ApiError::database().into_response(),
     };
 
     let updated =
@@ -416,13 +389,15 @@ pub async fn reset_password(
             .execute(&mut *tx)
             .await;
     match updated {
-        Ok(result) if result.rows_affected() == 0 => return not_found(),
+        Ok(result) if result.rows_affected() == 0 => {
+            return ApiError::not_found("Пользователь не найден").into_response();
+        }
         Ok(_) => {}
-        Err(_) => return db_error("database error"),
+        Err(_) => return ApiError::database().into_response(),
     }
 
     if revoke_refresh_tokens(&mut tx, id).await.is_err() {
-        return db_error("database error");
+        return ApiError::database().into_response();
     }
 
     if crate::audit::record(
@@ -437,11 +412,11 @@ pub async fn reset_password(
     .await
     .is_err()
     {
-        return db_error("database error");
+        return ApiError::database().into_response();
     }
 
     if tx.commit().await.is_err() {
-        return db_error("database error");
+        return ApiError::database().into_response();
     }
 
     (

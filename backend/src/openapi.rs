@@ -1,16 +1,7 @@
-use serde::Serialize;
 use utoipa::{
-    Modify, OpenApi, ToSchema,
+    Modify, OpenApi,
     openapi::security::{ApiKey, ApiKeyValue, HttpAuthScheme, HttpBuilder, SecurityScheme},
 };
-
-/// Единый формат ошибок API.
-#[derive(Serialize, ToSchema)]
-pub struct ErrorResponse {
-    #[schema(example = "VALIDATION_ERROR")]
-    pub code: String,
-    pub message: String,
-}
 
 #[derive(OpenApi)]
 #[openapi(

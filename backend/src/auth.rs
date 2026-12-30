@@ -13,7 +13,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::AppState;
-use crate::openapi::ErrorResponse;
+use crate::error::{ApiError, ErrorResponse, FieldErrors};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Claims {
@@ -132,13 +132,6 @@ pub(crate) fn ip(headers: &HeaderMap) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn database_error() -> (StatusCode, Json<serde_json::Value>) {
-    (
-        StatusCode::INTERNAL_SERVER_ERROR,
-        Json(serde_json::json!({"code":"DATABASE_ERROR","message":"database error"})),
-    )
-}
-
 /// Пишет событие в транзакции вызывающего: нет записи в журнале, нет и действия.
 async fn audit(
     conn: &mut sqlx::PgConnection,
@@ -178,68 +171,37 @@ pub async fn register(
     State(state): State<AppState>,
     headers: HeaderMap,
     Json(body): Json<RegisterRequest>,
-) -> Result<Response, (StatusCode, Json<serde_json::Value>)> {
-    if body.password.len() < 8 {
-        return Err((
-            StatusCode::BAD_REQUEST,
-            Json(
-                serde_json::json!({"code":"VALIDATION_ERROR","message":"password must be at least 8 characters"}),
-            ),
-        ));
-    }
-    if body.email.trim().is_empty() || body.full_name.trim().is_empty() {
-        return Err((
-            StatusCode::BAD_REQUEST,
-            Json(
-                serde_json::json!({"code":"VALIDATION_ERROR","message":"email and full_name are required"}),
-            ),
-        ));
-    }
-    let hash = hash_password(&body.password).map_err(|e| {
-        (
-            StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({"code":"VALIDATION_ERROR","message":e})),
-        )
-    })?;
+) -> Result<Response, ApiError> {
+    let mut errors = FieldErrors::default();
+    errors.email(&body.email);
+    errors.require(
+        !body.full_name.trim().is_empty(),
+        "full_name",
+        "Укажите имя",
+    );
+    errors.password(&body.password);
+    errors.finish()?;
+    let hash = hash_password(&body.password).map_err(|e| ApiError::validation(&e))?;
 
-    let mut tx = state.pool.begin().await.map_err(|_| {
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({"code":"DATABASE_ERROR","message":"database unavailable"})),
-        )
-    })?;
+    let mut tx = state.pool.begin().await.map_err(|_| ApiError::database())?;
     let result = sqlx::query("INSERT INTO users (email,password_hash,full_name,role,is_active,must_change_password) VALUES ($1,$2,$3,'supplier',true,false) RETURNING id")
         .bind(body.email.trim().to_lowercase()).bind(hash).bind(body.full_name.trim()).fetch_one(&mut *tx).await;
     let user_id = match result {
-        Ok(row) => row.try_get::<i64, _>("id").map_err(|_| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(serde_json::json!({"code":"DATABASE_ERROR","message":"database error"})),
-            )
-        })?,
+        Ok(row) => row
+            .try_get::<i64, _>("id")
+            .map_err(|_| ApiError::database())?,
         Err(sqlx::Error::Database(e)) if e.is_unique_violation() => {
-            return Err((
-                StatusCode::CONFLICT,
-                Json(serde_json::json!({"code":"CONFLICT","message":"email already exists"})),
-            ));
+            return Err(ApiError::conflict("Этот email уже занят").on_field("email"));
         }
         Err(_) => {
-            return Err((
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(serde_json::json!({"code":"DATABASE_ERROR","message":"database error"})),
-            ));
+            return Err(ApiError::database());
         }
     };
     sqlx::query("INSERT INTO suppliers (user_id,status) VALUES ($1,'incomplete')")
         .bind(user_id)
         .execute(&mut *tx)
         .await
-        .map_err(|_| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(serde_json::json!({"code":"DATABASE_ERROR","message":"database error"})),
-            )
-        })?;
+        .map_err(|_| ApiError::database())?;
     audit(
         &mut tx,
         Some(user_id),
@@ -248,8 +210,8 @@ pub async fn register(
         serde_json::json!({"supplier":"incomplete"}),
     )
     .await
-    .map_err(|_| database_error())?;
-    tx.commit().await.map_err(|_| database_error())?;
+    .map_err(|_| ApiError::database())?;
+    tx.commit().await.map_err(|_| ApiError::database())?;
     Ok((
         StatusCode::CREATED,
         Json(RegisterResponse {
@@ -286,20 +248,20 @@ pub async fn login(
         recent_failed_login_count(&state, &email, &client_ip).await,
         Ok(count) if count >= 5
     ) {
-        return (
+        return ApiError::new(
             StatusCode::TOO_MANY_REQUESTS,
-            Json(serde_json::json!({"code":"TOO_MANY_ATTEMPTS","message":"слишком много неудачных попыток входа"})),
+            "TOO_MANY_ATTEMPTS",
+            "Слишком много неудачных попыток, подождите 15 минут",
         )
-            .into_response();
+        .into_response();
     }
 
-    let wrong = (
+    let wrong = ApiError::new(
         StatusCode::UNAUTHORIZED,
-        Json(
-            serde_json::json!({"code":"INVALID_CREDENTIALS","message":"Неверный email или пароль"}),
-        ),
+        "INVALID_CREDENTIALS",
+        "Неверный email или пароль",
     )
-        .into_response();
+    .into_response();
     let row = sqlx::query("SELECT id,password_hash,role,is_active,must_change_password FROM users WHERE lower(email)=lower($1)")
         .bind(body.email.trim()).fetch_optional(&state.pool).await;
     let row = match row {
@@ -307,10 +269,10 @@ pub async fn login(
         Ok(None) => {
             return match record_failed_login(&state, None, &email, &client_ip, &headers).await {
                 Ok(()) => wrong,
-                Err(_) => database_error().into_response(),
+                Err(_) => ApiError::database().into_response(),
             };
         }
-        Err(_) => return database_error().into_response(),
+        Err(_) => return ApiError::database().into_response(),
     };
     let id: i64 = row.try_get("id").unwrap_or(0);
     let hash: String = row.try_get("password_hash").unwrap_or_default();
@@ -319,27 +281,27 @@ pub async fn login(
     if !active || !verify_password(&body.password, &hash) {
         return match record_failed_login(&state, Some(id), &email, &client_ip, &headers).await {
             Ok(()) => wrong,
-            Err(_) => database_error().into_response(),
+            Err(_) => ApiError::database().into_response(),
         };
     }
 
-    let access =
-        match access_token(&state, id, &role) {
-            Ok(v) => v,
-            Err(_) => return (
+    let access = match access_token(&state, id, &role) {
+        Ok(v) => v,
+        Err(_) => {
+            return ApiError::new(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                Json(
-                    serde_json::json!({"code":"CONFIG_ERROR","message":"JWT configuration error"}),
-                ),
+                "CONFIG_ERROR",
+                "Ошибка настройки сервера",
             )
-                .into_response(),
-        };
+            .into_response();
+        }
+    };
     let refresh = Uuid::new_v4().simple().to_string() + &Uuid::new_v4().simple().to_string();
     let family = Uuid::new_v4();
     let hash = refresh_hash(&refresh);
     let expires = chrono::Utc::now() + chrono::Duration::days(7);
     let Ok(mut tx) = state.pool.begin().await else {
-        return database_error().into_response();
+        return ApiError::database().into_response();
     };
     let inserted = sqlx::query(
         "INSERT INTO refresh_tokens (user_id,family_id,token_hash,expires_at) VALUES ($1,$2,$3,$4)",
@@ -362,7 +324,7 @@ pub async fn login(
         .is_err()
         || tx.commit().await.is_err()
     {
-        return database_error().into_response();
+        return ApiError::database().into_response();
     }
     let must_change: bool = row.try_get("must_change_password").unwrap_or(false);
     let mut response = (
@@ -426,25 +388,18 @@ pub async fn password(
     user: AuthenticatedUser,
     Json(body): Json<PasswordRequest>,
 ) -> Response {
-    let db_error = || database_error().into_response();
-    let bad_request = |code: &str, message: &str| {
-        (
-            StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({"code":code,"message":message})),
-        )
-            .into_response()
-    };
-
+    let db_error = || ApiError::database().into_response();
     // Подбор текущего пароля ограничен тем же счётчиком, что и вход.
     let email = user.email.to_lowercase();
     let client_ip = ip(&headers).unwrap_or_else(|| "unknown".to_string());
     match recent_failed_login_count(&state, &email, &client_ip).await {
         Ok(count) if count >= 5 => {
-            return (
+            return ApiError::new(
                 StatusCode::TOO_MANY_REQUESTS,
-                Json(serde_json::json!({"code":"TOO_MANY_ATTEMPTS","message":"слишком много неудачных попыток"})),
+                "TOO_MANY_ATTEMPTS",
+                "Слишком много неудачных попыток, подождите 15 минут",
             )
-                .into_response();
+            .into_response();
         }
         Ok(_) => {}
         Err(_) => return db_error(),
@@ -470,17 +425,27 @@ pub async fn password(
         {
             return db_error();
         }
-        return bad_request("INVALID_CURRENT_PASSWORD", "неверный текущий пароль");
+        return ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "INVALID_CURRENT_PASSWORD",
+            "Неверный текущий пароль",
+        )
+        .on_field("current_password")
+        .into_response();
     }
-    if body.password == body.current_password {
-        return bad_request(
-            "VALIDATION_ERROR",
-            "новый пароль должен отличаться от текущего",
-        );
+    let mut errors = FieldErrors::default();
+    errors.require(
+        body.password != body.current_password,
+        "password",
+        "Новый пароль должен отличаться от текущего",
+    );
+    errors.password(&body.password);
+    if let Err(error) = errors.finish() {
+        return error.into_response();
     }
     let hash = match hash_password(&body.password) {
         Ok(v) => v,
-        Err(e) => return bad_request("VALIDATION_ERROR", &e),
+        Err(e) => return ApiError::validation(&e).into_response(),
     };
 
     if sqlx::query("UPDATE users SET password_hash=$1,must_change_password=false WHERE id=$2")
@@ -549,23 +514,19 @@ fn refresh_token_from_cookie(headers: &HeaderMap) -> Option<&str> {
 )]
 pub async fn refresh(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let Some(token) = refresh_token_from_cookie(&headers) else {
-        return (
+        return ApiError::new(
             StatusCode::UNAUTHORIZED,
-            Json(serde_json::json!({"code":"UNAUTHORIZED","message":"refresh token required"})),
+            "UNAUTHORIZED",
+            "Сессия завершена, войдите снова",
         )
-            .into_response();
+        .into_response();
     };
 
     let hash = refresh_hash(token);
-    let mut tx =
-        match state.pool.begin().await {
-            Ok(v) => v,
-            Err(_) => return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(serde_json::json!({"code":"DATABASE_ERROR","message":"database unavailable"})),
-            )
-                .into_response(),
-        };
+    let mut tx = match state.pool.begin().await {
+        Ok(v) => v,
+        Err(_) => return ApiError::database().into_response(),
+    };
 
     let row = sqlx::query(
         "UPDATE refresh_tokens rt \
@@ -582,7 +543,7 @@ pub async fn refresh(State(state): State<AppState>, headers: HeaderMap) -> Respo
 
     let row = match row {
         Ok(row) => row,
-        Err(_) => return database_error().into_response(),
+        Err(_) => return ApiError::database().into_response(),
     };
     let Some(row) = row else {
         // Повтор: токен уже обменяли. Просроченный или отозванный токен кражей не считается.
@@ -617,16 +578,17 @@ pub async fn refresh(State(state): State<AppState>, headers: HeaderMap) -> Respo
                     .is_err()
                     || tx.commit().await.is_err()
                 {
-                    return database_error().into_response();
+                    return ApiError::database().into_response();
                 }
             }
-            Err(_) => return database_error().into_response(),
+            Err(_) => return ApiError::database().into_response(),
         }
-        return (
+        return ApiError::new(
             StatusCode::UNAUTHORIZED,
-            Json(serde_json::json!({"code":"UNAUTHORIZED","message":"refresh token invalid"})),
+            "UNAUTHORIZED",
+            "Сессия завершена, войдите снова",
         )
-            .into_response();
+        .into_response();
     };
 
     let user_id: i64 = row.try_get("user_id").unwrap_or(0);
@@ -637,11 +599,12 @@ pub async fn refresh(State(state): State<AppState>, headers: HeaderMap) -> Respo
         .await;
     let Ok(Some(role_row)) = role_row else {
         let _ = tx.rollback().await;
-        return (
+        return ApiError::new(
             StatusCode::UNAUTHORIZED,
-            Json(serde_json::json!({"code":"UNAUTHORIZED","message":"refresh token invalid"})),
+            "UNAUTHORIZED",
+            "Сессия завершена, войдите снова",
         )
-            .into_response();
+        .into_response();
     };
     let active: bool = role_row.try_get("is_active").unwrap_or(false);
     if !active {
@@ -650,11 +613,12 @@ pub async fn refresh(State(state): State<AppState>, headers: HeaderMap) -> Respo
             .execute(&mut *tx)
             .await;
         tx.commit().await.ok();
-        return (
+        return ApiError::new(
             StatusCode::UNAUTHORIZED,
-            Json(serde_json::json!({"code":"UNAUTHORIZED","message":"user inactive"})),
+            "UNAUTHORIZED",
+            "Учётная запись отключена",
         )
-            .into_response();
+        .into_response();
     }
     let role: String = role_row.try_get("role").unwrap_or_default();
 
@@ -672,24 +636,19 @@ pub async fn refresh(State(state): State<AppState>, headers: HeaderMap) -> Respo
     .await;
     if inserted.is_err() {
         let _ = tx.rollback().await;
-        return (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({"code":"DATABASE_ERROR","message":"refresh rotation failed"})),
-        )
-            .into_response();
+        return ApiError::database().into_response();
     }
 
     let access = match access_token(&state, user_id, &role) {
         Ok(v) => v,
         Err(_) => {
             let _ = tx.rollback().await;
-            return (
+            return ApiError::new(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                Json(
-                    serde_json::json!({"code":"CONFIG_ERROR","message":"JWT configuration error"}),
-                ),
+                "CONFIG_ERROR",
+                "Ошибка настройки сервера",
             )
-                .into_response();
+            .into_response();
         }
     };
 
@@ -706,11 +665,7 @@ pub async fn refresh(State(state): State<AppState>, headers: HeaderMap) -> Respo
     .is_err()
         || tx.commit().await.is_err()
     {
-        return (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({"code":"DATABASE_ERROR","message":"refresh rotation failed"})),
-        )
-            .into_response();
+        return ApiError::database().into_response();
     }
 
     let mut response = (
@@ -745,7 +700,7 @@ pub async fn logout(
     user: AuthenticatedUser,
 ) -> Response {
     let Ok(mut tx) = state.pool.begin().await else {
-        return database_error().into_response();
+        return ApiError::database().into_response();
     };
     let revoked = sqlx::query(
         "UPDATE refresh_tokens SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL",
@@ -765,7 +720,7 @@ pub async fn logout(
         .is_err()
         || tx.commit().await.is_err()
     {
-        return database_error().into_response();
+        return ApiError::database().into_response();
     }
     let mut response = (StatusCode::OK, Json(OkResponse { ok: true })).into_response();
     response.headers_mut().append(
@@ -785,13 +740,12 @@ impl FromRequestParts<AppState> for AuthenticatedUser {
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
         let unauthorized = || {
-            (
+            ApiError::new(
                 StatusCode::UNAUTHORIZED,
-                Json(
-                    serde_json::json!({"code":"UNAUTHORIZED","message":"authentication required"}),
-                ),
+                "UNAUTHORIZED",
+                "Войдите в систему",
             )
-                .into_response()
+            .into_response()
         };
 
         let Some(value) = parts.headers.get("authorization") else {
@@ -822,21 +776,18 @@ impl FromRequestParts<AppState> for AuthenticatedUser {
             Ok(Some(row)) => row,
             Ok(None) => return Err(unauthorized()),
             Err(_) => {
-                return Err((
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(serde_json::json!({"code":"DATABASE_ERROR","message":"database unavailable"})),
-                )
-                    .into_response());
+                return Err(ApiError::database().into_response());
             }
         };
 
         let is_active: bool = row.try_get("is_active").unwrap_or(false);
         if !is_active {
-            return Err((
+            return Err(ApiError::new(
                 StatusCode::UNAUTHORIZED,
-                Json(serde_json::json!({"code":"UNAUTHORIZED","message":"user inactive"})),
+                "UNAUTHORIZED",
+                "Учётная запись отключена",
             )
-                .into_response());
+            .into_response());
         }
 
         let user = AuthenticatedUser {
@@ -854,11 +805,12 @@ impl FromRequestParts<AppState> for AuthenticatedUser {
                 "/api/auth/me" | "/api/auth/password" | "/api/auth/logout"
             );
             if !allowed {
-                return Err((
+                return Err(ApiError::new(
                     StatusCode::FORBIDDEN,
-                    Json(serde_json::json!({"code":"PASSWORD_CHANGE_REQUIRED","message":"password change required"})),
+                    "PASSWORD_CHANGE_REQUIRED",
+                    "Смените пароль, чтобы продолжить",
                 )
-                    .into_response());
+                .into_response());
             }
         }
 
@@ -885,11 +837,7 @@ async fn access_denied(state: &AppState, parts: &Parts, user: &AuthenticatedUser
     if let Err(error) = recorded {
         tracing::error!(%error, user_id = user.id, "access.denied was not recorded");
     }
-    (
-        StatusCode::FORBIDDEN,
-        Json(serde_json::json!({"code":"FORBIDDEN","message":"роль не разрешена"})),
-    )
-        .into_response()
+    ApiError::new(StatusCode::FORBIDDEN, "FORBIDDEN", "Недостаточно прав").into_response()
 }
 
 impl FromRequestParts<AppState> for SupplierAccess {
@@ -952,9 +900,16 @@ impl FromRequestParts<AppState> for AdminAccess {
     }
 }
 
+pub(crate) const PASSWORD_TOO_SHORT: &str = "Пароль должен быть не короче 8 символов";
+
+/// Считает символы, а не байты: русская буква занимает два.
+pub(crate) fn password_is_long_enough(password: &str) -> bool {
+    password.chars().count() >= 8
+}
+
 pub fn hash_password(password: &str) -> Result<String, String> {
-    if password.len() < 8 {
-        return Err("password must be at least 8 characters".into());
+    if !password_is_long_enough(password) {
+        return Err(PASSWORD_TOO_SHORT.into());
     }
     let salt = SaltString::generate(&mut rand_core::OsRng);
     Ok(Argon2::default()

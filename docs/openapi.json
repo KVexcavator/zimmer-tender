@@ -1135,8 +1135,22 @@
             "type": "string",
             "example": "VALIDATION_ERROR"
           },
+          "fields": {
+            "type": "object",
+            "description": "Ошибки отдельных полей запроса: имя поля и текст.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            },
+            "example": {
+              "bin": "БИН должен содержать 12 цифр"
+            }
+          },
           "message": {
-            "type": "string"
+            "type": "string",
+            "description": "Текст для пользователя."
           }
         }
       },
@@ -1353,7 +1367,9 @@
           "address",
           "phone",
           "contact_person",
-          "status"
+          "status",
+          "user_name",
+          "user_email"
         ],
         "properties": {
           "address": {
@@ -1367,6 +1383,13 @@
           },
           "contact_person": {
             "type": "string"
+          },
+          "decision_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Причина последнего решения менеджера."
           },
           "id": {
             "type": "integer",
@@ -1383,6 +1406,13 @@
           },
           "status": {
             "type": "string"
+          },
+          "user_email": {
+            "type": "string"
+          },
+          "user_name": {
+            "type": "string",
+            "description": "Имя и email того, кто зарегистрировал поставщика."
           }
         }
       },

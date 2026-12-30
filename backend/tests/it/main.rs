@@ -4,6 +4,7 @@ mod admin_users;
 mod audit_events;
 mod audit_guard;
 mod auth_extractor;
+mod field_errors;
 mod health;
 mod login_attempts;
 mod openapi;
