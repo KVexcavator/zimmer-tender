@@ -1,37 +1,28 @@
-import { useEffect, useState } from 'react';
-import { Card, CardContent, Stack, Typography } from '@mui/material';
+import { Alert, Button, Card, CardContent, Stack, Typography } from '@mui/material';
+import { Link } from 'react-router-dom';
+import { StatusChip } from '../StatusChip';
 import { ROLE_LABELS } from '../access';
-import { api } from '../api';
 import { useSession } from '../session';
-
-const STATUS_LABELS: Record<string, string> = {
-  incomplete: 'профиль не заполнен',
-  pending: 'на проверке',
-  accredited: 'аккредитован',
-  rejected: 'отклонён',
-  blocked: 'заблокирован',
-};
+import type { Supplier } from '../supplier';
+import { useLoad } from '../useLoad';
 
 export function Home() {
   const { me } = useSession();
-  const [status, setStatus] = useState<string | null>(null);
-  const role = me?.role;
-
-  useEffect(() => {
-    if (role !== 'supplier') return;
-    api<{ status: string }>('/api/supplier/profile').then((result) => {
-      if (result.ok && result.body) setStatus(result.body.status);
-    });
-  }, [role]);
+  const { data: supplier } = useLoad<Supplier>(me?.role === 'supplier' ? '/api/supplier/profile' : null);
 
   if (!me) return null;
   return (
     <Card>
       <CardContent>
-        <Stack spacing={1}>
+        <Stack spacing={2} sx={{ alignItems: 'flex-start' }}>
           <Typography variant="h5" component="h1">Добро пожаловать, {me.full_name}</Typography>
           <Typography>Роль: {ROLE_LABELS[me.role]}</Typography>
-          {status && <Typography>Статус поставщика: {STATUS_LABELS[status] ?? status}</Typography>}
+          {supplier && <StatusChip status={supplier.status} />}
+          {supplier?.status === 'incomplete' && (
+            <Alert severity="info" action={<Button component={Link} to="/profile" color="inherit" size="small">Заполнить</Button>}>
+              Заполните компанию и БИН, чтобы пройти аккредитацию.
+            </Alert>
+          )}
         </Stack>
       </CardContent>
     </Card>

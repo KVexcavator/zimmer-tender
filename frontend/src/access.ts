@@ -1,3 +1,4 @@
+import { matchPath } from 'react-router-dom';
 import type { Me } from './api';
 
 export type Role = Me['role'];
@@ -17,6 +18,7 @@ export const PAGES = [
   { path: '/', title: 'Главная', roles: EVERYONE, menu: true },
   { path: '/profile', title: 'Мой профиль', roles: ['supplier'], menu: true },
   { path: '/suppliers', title: 'Поставщики', roles: ['manager', 'admin'], menu: true },
+  { path: '/suppliers/:id', title: 'Карточка поставщика', roles: ['manager', 'admin'], menu: false },
   { path: '/users', title: 'Пользователи', roles: ['admin'], menu: true },
   { path: '/password', title: 'Смена пароля', roles: EVERYONE, menu: false },
 ] as const satisfies readonly { path: string; title: string; roles: readonly Role[]; menu: boolean }[];
@@ -28,7 +30,7 @@ export type Access = 'ok' | 'login' | 'password' | 'forbidden';
 export function access(me: Me | null, path: string): Access {
   if (!me) return 'login';
   if (me.must_change_password) return path === '/password' ? 'ok' : 'password';
-  const roles: readonly Role[] = PAGES.find((page) => page.path === path)?.roles ?? [];
+  const roles: readonly Role[] = PAGES.find((page) => matchPath(page.path, path))?.roles ?? [];
   return roles.includes(me.role) ? 'ok' : 'forbidden';
 }
 

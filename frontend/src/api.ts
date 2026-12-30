@@ -56,3 +56,15 @@ export async function api<T>(path: string, options: RequestInit = {}, retry = tr
 export function errorMessage(result: { body: unknown }): string {
   return (result.body as { message?: string } | null)?.message || 'Сервер недоступен, попробуйте ещё раз';
 }
+
+export type FieldErrors = Partial<Record<string, string>>;
+
+/** Ошибки полей из ответа сервера: `{ bin: 'БИН должен содержать 12 цифр' }`. */
+export function fieldErrors(result: { body: unknown }): FieldErrors {
+  return (result.body as { fields?: FieldErrors } | null)?.fields ?? {};
+}
+
+/** Свойства TextField для показа ошибки поля вместо обычной подсказки. */
+export function fieldProps(errors: FieldErrors, name: string, hint?: string) {
+  return { error: name in errors, helperText: errors[name] ?? hint };
+}

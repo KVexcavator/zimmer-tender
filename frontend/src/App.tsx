@@ -8,15 +8,18 @@ import { Home } from './pages/Home';
 import { Login } from './pages/Login';
 import { Message } from './pages/Message';
 import { Password } from './pages/Password';
+import { Profile } from './pages/Profile';
+import { SupplierCard } from './pages/SupplierCard';
+import { Suppliers } from './pages/Suppliers';
+import { Users } from './pages/Users';
 import { useSession } from './session';
-
-const IN_PROGRESS = 'Страница в разработке.';
 
 const ELEMENTS: Record<PagePath, ReactNode> = {
   '/': <Home />,
-  '/profile': <Message title="Мой профиль" text={IN_PROGRESS} />,
-  '/suppliers': <Message title="Поставщики" text={IN_PROGRESS} />,
-  '/users': <Message title="Пользователи" text={IN_PROGRESS} />,
+  '/profile': <Profile />,
+  '/suppliers': <Suppliers />,
+  '/suppliers/:id': <SupplierCard />,
+  '/users': <Users />,
   '/password': <Password />,
 };
 

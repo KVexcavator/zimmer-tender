@@ -4,8 +4,10 @@ import { describe, expect, it } from 'vitest';
 import App from './App';
 import { PAGES, access, menuFor } from './access';
 import type { Access, Role } from './access';
+import { fieldErrors, fieldProps } from './api';
 import type { Me } from './api';
 import { SessionContext } from './session';
+import { DECISIONS } from './supplier';
 
 function user(role: Role, mustChange = false): Me {
   return { id: 1, email: 'a@example.kz', full_name: 'Тест', role, must_change_password: mustChange };
@@ -28,6 +30,7 @@ const EXPECTED: Record<string, Role[]> = {
   '/password': ROLES,
   '/profile': ['supplier'],
   '/suppliers': ['admin', 'manager'],
+  '/suppliers/:id': ['admin', 'manager'],
   '/users': ['admin'],
 };
 
@@ -62,6 +65,12 @@ describe('доступ к страницам', () => {
     expect(render(null, '/login')).toContain('Регистрация поставщика');
   });
 
+  it('карточка поставщика по настоящему адресу', () => {
+    expect(access(user('manager'), '/suppliers/7')).toBe('ok');
+    expect(access(user('supplier'), '/suppliers/7')).toBe('forbidden');
+    expect(render(user('expert'), '/suppliers/7')).toContain('Нет доступа');
+  });
+
   it('неизвестный адрес', () => {
     expect(access(user('admin'), '/unknown')).toBe('forbidden');
     expect(render(user('admin'), '/unknown')).toContain('Страница не найдена');
@@ -78,4 +87,22 @@ describe('меню', () => {
   ] as [Role, string[]][])('%s', (role, titles) => {
     expect(menuFor(user(role)).map((page) => page.title)).toEqual(titles);
   });
+});
+
+describe('ошибки полей', () => {
+  it('показываются у своего поля вместо подсказки', () => {
+    const errors = fieldErrors({ body: { code: 'VALIDATION_ERROR', message: 'Нет', fields: { bin: 'БИН должен содержать 12 цифр' } } });
+    expect(fieldProps(errors, 'bin', '12 цифр')).toEqual({ error: true, helperText: 'БИН должен содержать 12 цифр' });
+    expect(fieldProps(errors, 'name', 'Как в уставе')).toEqual({ error: false, helperText: 'Как в уставе' });
+  });
+
+  it('ответ без полей или без тела не ломает форму', () => {
+    expect(fieldErrors({ body: { code: 'CONFLICT', message: 'Нет' } })).toEqual({});
+    expect(fieldErrors({ body: null })).toEqual({});
+  });
+});
+
+it('решения менеджера совпадают с переходами сервера', () => {
+  const pairs = Object.entries(DECISIONS).flatMap(([from, items]) => items.map((item) => `${from} -> ${item.status}`));
+  expect(pairs.sort()).toEqual(['accredited -> blocked', 'blocked -> accredited', 'pending -> accredited', 'pending -> rejected']);
 });
