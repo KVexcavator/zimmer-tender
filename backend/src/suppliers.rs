@@ -56,6 +56,22 @@ fn database_error() -> Response {
         .into_response()
 }
 
+fn conflict(message: &str) -> Response {
+    (
+        StatusCode::CONFLICT,
+        Json(serde_json::json!({"code":"CONFLICT","message":message})),
+    )
+        .into_response()
+}
+
+fn supplier_not_found() -> Response {
+    (
+        StatusCode::NOT_FOUND,
+        Json(serde_json::json!({"code":"NOT_FOUND","message":"supplier not found"})),
+    )
+        .into_response()
+}
+
 pub async fn profile(State(state): State<AppState>, access: SupplierAccess) -> Response {
     let user = access.0;
     let row = sqlx::query(
@@ -116,38 +132,52 @@ pub async fn update_profile(
                 .into_response();
         }
     };
-    let old_status: String =
-        match sqlx::query_scalar("SELECT status FROM suppliers WHERE user_id=$1 FOR UPDATE")
+    let current =
+        match sqlx::query("SELECT status,name,bin FROM suppliers WHERE user_id=$1 FOR UPDATE")
             .bind(user.id)
             .fetch_optional(&mut *tx)
             .await
         {
-            Ok(Some(v)) => v,
-            Ok(None) => {
-                return (
-                StatusCode::NOT_FOUND,
-                Json(
-                    serde_json::json!({"code":"NOT_FOUND","message":"supplier profile not found"}),
-                ),
-            )
-                .into_response();
-            }
+            Ok(Some(row)) => row,
+            Ok(None) => return supplier_not_found(),
             Err(_) => return database_error(),
         };
+    let (Ok(old_status), Ok(old_name), Ok(old_bin)) = (
+        current.try_get::<String, _>("status"),
+        current.try_get::<Option<String>, _>("name"),
+        current.try_get::<Option<String>, _>("bin"),
+    ) else {
+        return database_error();
+    };
+    let (name, bin) = (body.name.trim(), body.bin.as_str());
+    let company_changed = old_name.as_deref() != Some(name) || old_bin.as_deref() != Some(bin);
     let status = match old_status.as_str() {
-        "incomplete" | "accredited" | "rejected" => "pending",
+        "blocked" => return conflict("blocked profile cannot be edited"),
+        "incomplete" | "rejected" => "pending",
+        "accredited" if company_changed => "pending",
         other => other,
     };
-    let result=sqlx::query("UPDATE suppliers SET name=$1,bin=$2,address=$3,phone=$4,contact_person=$5,status=$6,decision_reason=NULL,decided_by=NULL,decided_at=NULL WHERE user_id=$7")
-        .bind(body.name.trim()).bind(body.bin.trim()).bind(body.address.unwrap_or_default()).bind(body.phone.unwrap_or_default()).bind(body.contact_person.unwrap_or_default()).bind(status).bind(user.id).execute(&mut *tx).await;
+    // Прежнее решение снимается только вместе со статусом, к которому оно относилось.
+    let result = sqlx::query(
+        "UPDATE suppliers SET name=$1,bin=$2,address=$3,phone=$4,contact_person=$5,status=$6, \
+         decision_reason=CASE WHEN status=$6 THEN decision_reason END, \
+         decided_by=CASE WHEN status=$6 THEN decided_by END, \
+         decided_at=CASE WHEN status=$6 THEN decided_at END \
+         WHERE user_id=$7",
+    )
+    .bind(name)
+    .bind(bin)
+    .bind(body.address.unwrap_or_default())
+    .bind(body.phone.unwrap_or_default())
+    .bind(body.contact_person.unwrap_or_default())
+    .bind(status)
+    .bind(user.id)
+    .execute(&mut *tx)
+    .await;
     match result {
         Ok(_) => {}
         Err(sqlx::Error::Database(e)) if e.is_unique_violation() => {
-            return (
-                StatusCode::CONFLICT,
-                Json(serde_json::json!({"code":"CONFLICT","message":"BIN already exists"})),
-            )
-                .into_response();
+            return conflict("BIN already exists");
         }
         Err(_) => return database_error(),
     }
@@ -243,13 +273,6 @@ pub async fn decide(
         )
             .into_response();
     }
-    if !matches!(body.status.as_str(), "accredited" | "rejected" | "blocked") {
-        return (
-            StatusCode::CONFLICT,
-            Json(serde_json::json!({"code":"CONFLICT","message":"invalid status transition"})),
-        )
-            .into_response();
-    }
 
     let mut tx = match state.pool.begin().await {
         Ok(v) => v,
@@ -261,45 +284,38 @@ pub async fn decide(
                 .into_response();
         }
     };
-    let row = sqlx::query("SELECT status FROM suppliers WHERE id=$1")
-        .bind(id)
-        .fetch_optional(&mut *tx)
-        .await
-        .ok()
-        .flatten();
-    let Some(row) = row else {
-        return (
-            StatusCode::NOT_FOUND,
-            Json(serde_json::json!({"code":"NOT_FOUND","message":"supplier not found"})),
-        )
-            .into_response();
-    };
-    let current: String = row.try_get("status").unwrap_or_default();
+    let current: String =
+        match sqlx::query_scalar("SELECT status FROM suppliers WHERE id=$1 FOR UPDATE")
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await
+        {
+            Ok(Some(v)) => v,
+            Ok(None) => return supplier_not_found(),
+            Err(_) => return database_error(),
+        };
     let valid = matches!(
         (current.as_str(), body.status.as_str()),
-        ("pending", "accredited")
-            | ("pending", "rejected")
+        ("pending", "accredited" | "rejected")
             | ("accredited", "blocked")
             | ("blocked", "accredited")
-            | ("rejected", "pending")
     );
     if !valid {
-        return (
-            StatusCode::CONFLICT,
-            Json(serde_json::json!({"code":"CONFLICT","message":"invalid status transition"})),
-        )
-            .into_response();
+        return conflict("invalid status transition");
     }
-    let r=sqlx::query("UPDATE suppliers SET status=$1,decision_reason=$2,decided_by=$3,decided_at=now() WHERE id=$4")
-        .bind(&body.status).bind(body.reason.trim()).bind(user.id).bind(id).execute(&mut *tx).await;
-    if r.is_err() {
-        return (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({"code":"DATABASE_ERROR","message":"database error"})),
-        )
-            .into_response();
+    let updated = sqlx::query(
+        "UPDATE suppliers SET status=$1,decision_reason=$2,decided_by=$3,decided_at=now() \
+         WHERE id=$4",
+    )
+    .bind(&body.status)
+    .bind(body.reason.trim())
+    .bind(user.id)
+    .bind(id)
+    .execute(&mut *tx)
+    .await;
+    if updated.is_err() || tx.commit().await.is_err() {
+        return database_error();
     }
-    tx.commit().await.ok();
     if let Ok(mut conn) = state.pool.acquire().await {
         let _ = crate::audit::record(
             &mut conn,

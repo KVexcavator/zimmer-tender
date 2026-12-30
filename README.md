@@ -83,6 +83,7 @@ DATABASE_URL=postgresql://zimmer_test:change_test_password@127.0.0.1:5432/zimmer
 DATABASE_URL=postgresql://zimmer_test:change_test_password@127.0.0.1:5432/zimmer_tender cargo test --test admin_users
 DATABASE_URL=postgresql://zimmer_test:change_test_password@127.0.0.1:5432/zimmer_tender cargo test --test password_reset
 DATABASE_URL=postgresql://zimmer_test:change_test_password@127.0.0.1:5432/zimmer_tender cargo test --test supplier_registration
+DATABASE_URL=postgresql://zimmer_test:change_test_password@127.0.0.1:5432/zimmer_tender cargo test --test supplier_status
 ```
 
 Frontend:
