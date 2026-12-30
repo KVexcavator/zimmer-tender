@@ -2,8 +2,9 @@ import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Alert, Button, Card, CardContent, Stack, TextField, Typography } from '@mui/material';
 import { StatusChip } from '../StatusChip';
-import { api, errorMessage, fieldErrors, fieldProps } from '../api';
-import type { FieldErrors } from '../api';
+import { api } from '../api';
+import { ErrorAlert } from '../errors/ErrorAlert';
+import { useForm } from '../errors/useForm';
 import type { Supplier } from '../supplier';
 import { useLoad } from '../useLoad';
 
@@ -11,49 +12,41 @@ const EMPTY = { name: '', bin: '', address: '', phone: '', contact_person: '' };
 
 export function Profile() {
   const { data: supplier, error: loadError, reload } = useLoad<Supplier>('/api/supplier/profile');
-  const [form, setForm] = useState(EMPTY);
-  const [errors, setErrors] = useState<FieldErrors>({});
-  const [error, setError] = useState<string | null>(null);
+  const { busy, error, run, values: form, setValues: setForm, field: formField } = useForm(EMPTY);
   const [saved, setSaved] = useState(false);
-  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     if (!supplier) return;
     const { name, bin, address, phone, contact_person } = supplier;
     setForm({ name: name ?? '', bin: bin ?? '', address, phone, contact_person });
-  }, [supplier]);
+  }, [supplier, setForm]);
 
-  if (loadError) return <Alert severity="error">{loadError}</Alert>;
+  if (loadError) return <ErrorAlert error={loadError} />;
   if (!supplier) return <Typography>Загрузка…</Typography>;
 
   const blocked = supplier.status === 'blocked';
   const companyChanged = form.name.trim() !== supplier.name || form.bin !== supplier.bin;
 
   function field(name: keyof typeof EMPTY, label: string, hint?: string) {
+    const { onChange, ...props } = formField(name, hint);
     return {
+      ...props,
       label,
-      value: form[name],
       disabled: blocked,
       onChange: (event: { target: { value: string } }) => {
         setSaved(false);
-        setForm({ ...form, [name]: event.target.value });
+        onChange(event);
       },
-      ...fieldProps(errors, name, hint),
     };
   }
 
-  async function submit(event: FormEvent) {
+  function submit(event: FormEvent) {
     event.preventDefault();
-    setBusy(true);
     setSaved(false);
-    const result = await api('/api/supplier/profile', { method: 'PUT', body: JSON.stringify(form) });
-    setErrors(fieldErrors(result));
-    setError(result.ok ? null : errorMessage(result));
-    if (result.ok) {
+    return run(api('/api/supplier/profile', { method: 'PUT', body: JSON.stringify(form) }), () => {
       setSaved(true);
       reload();
-    }
-    setBusy(false);
+    });
   }
 
   return (
@@ -73,7 +66,7 @@ export function Profile() {
           {supplier.status === 'accredited' && companyChanged && (
             <Alert severity="warning">После смены названия или БИН аккредитация сбросится, профиль уйдёт на новую проверку.</Alert>
           )}
-          {error && <Alert severity="error">{error}</Alert>}
+          <ErrorAlert error={error} />
           {saved && <Alert severity="success">Профиль сохранён</Alert>}
           <TextField required {...field('name', 'Название компании')} />
           <TextField required {...field('bin', 'БИН', '12 цифр')} slotProps={{ htmlInput: { inputMode: 'numeric', maxLength: 12 } }} />

@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api, errorMessage } from './api';
+import { api } from './api';
+import type { AppError } from './errors/appError';
 
 /** Загружает данные при открытии страницы. Путь `null` ничего не запрашивает. */
 export function useLoad<T>(path: string | null) {
   const [data, setData] = useState<T | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<AppError | null>(null);
   const [version, setVersion] = useState(0);
 
   useEffect(() => {
@@ -13,7 +14,7 @@ export function useLoad<T>(path: string | null) {
     api<T>(path).then((result) => {
       if (!active) return;
       setData(result.ok ? result.body : null);
-      setError(result.ok ? null : errorMessage(result));
+      setError(result.ok ? null : result.error);
     });
     return () => { active = false; };
   }, [path, version]);

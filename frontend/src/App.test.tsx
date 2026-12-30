@@ -4,7 +4,6 @@ import { describe, expect, it } from 'vitest';
 import App from './App';
 import { PAGES, access, menuFor } from './access';
 import type { Access, Role } from './access';
-import { fieldErrors, fieldProps } from './api';
 import type { Me } from './api';
 import { SessionContext } from './session';
 import { DECISIONS } from './supplier';
@@ -86,19 +85,6 @@ describe('меню', () => {
     ['supplier', ['Главная', 'Мой профиль']],
   ] as [Role, string[]][])('%s', (role, titles) => {
     expect(menuFor(user(role)).map((page) => page.title)).toEqual(titles);
-  });
-});
-
-describe('ошибки полей', () => {
-  it('показываются у своего поля вместо подсказки', () => {
-    const errors = fieldErrors({ body: { code: 'VALIDATION_ERROR', message: 'Нет', fields: { bin: 'БИН должен содержать 12 цифр' } } });
-    expect(fieldProps(errors, 'bin', '12 цифр')).toEqual({ error: true, helperText: 'БИН должен содержать 12 цифр' });
-    expect(fieldProps(errors, 'name', 'Как в уставе')).toEqual({ error: false, helperText: 'Как в уставе' });
-  });
-
-  it('ответ без полей или без тела не ломает форму', () => {
-    expect(fieldErrors({ body: { code: 'CONFLICT', message: 'Нет' } })).toEqual({});
-    expect(fieldErrors({ body: null })).toEqual({});
   });
 });
 

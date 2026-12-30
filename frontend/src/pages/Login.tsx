@@ -3,21 +3,17 @@ import type { FormEvent } from 'react';
 import { Alert, Button, Card, CardContent, Stack, TextField } from '@mui/material';
 import { Navigate, useLocation } from 'react-router-dom';
 import { access } from '../access';
-import { api, errorMessage, fieldErrors, fieldProps, setAccessToken } from '../api';
-import type { FieldErrors } from '../api';
+import { api, setAccessToken } from '../api';
+import { ErrorAlert } from '../errors/ErrorAlert';
+import { useForm } from '../errors/useForm';
 import { useSession } from '../session';
 
 export function Login() {
   const { me, reload } = useSession();
   const from = (useLocation().state as { from?: string } | null)?.from ?? '/';
   const [mode, setMode] = useState<'login' | 'register'>('login');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [fullName, setFullName] = useState('');
-  const [error, setError] = useState<string | null>(null);
-  const [errors, setErrors] = useState<FieldErrors>({});
+  const { busy, error, setError, run, values, field } = useForm({ email: '', password: '', full_name: '' });
   const [registered, setRegistered] = useState(false);
-  const [busy, setBusy] = useState(false);
 
   // Прежняя страница могла принадлежать другой роли.
   if (me) return <Navigate to={access(me, from) === 'ok' ? from : '/'} replace />;
@@ -25,28 +21,22 @@ export function Login() {
   function switchMode(next: 'login' | 'register') {
     setMode(next);
     setError(null);
-    setErrors({});
     setRegistered(false);
   }
 
-  async function submit(event: FormEvent) {
+  function submit(event: FormEvent) {
     event.preventDefault();
-    setError(null);
-    setBusy(true);
-    const result = mode === 'login'
-      ? await api<{ access_token: string }>('/api/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) }, false)
-      : await api('/api/auth/register', { method: 'POST', body: JSON.stringify({ email, password, full_name: fullName }) }, false);
-    setErrors(fieldErrors(result));
-    if (!result.ok) {
-      setError(errorMessage(result));
-    } else if (mode === 'register') {
-      setMode('login');
-      setRegistered(true);
-    } else {
-      setAccessToken((result.body as { access_token: string }).access_token);
-      await reload();
+    const { email, password } = values;
+    if (mode === 'register') {
+      return run(api('/api/auth/register', { method: 'POST', body: JSON.stringify(values) }, false), () => {
+        setMode('login');
+        setRegistered(true);
+      });
     }
-    setBusy(false);
+    return run(api<{ access_token: string }>('/api/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) }, false), async (body) => {
+      setAccessToken(body.access_token);
+      await reload();
+    });
   }
 
   return (
@@ -57,19 +47,17 @@ export function Login() {
             <Button variant={mode === 'login' ? 'contained' : 'outlined'} onClick={() => switchMode('login')}>Вход</Button>
             <Button variant={mode === 'register' ? 'contained' : 'outlined'} onClick={() => switchMode('register')}>Регистрация поставщика</Button>
           </Stack>
-          {error && <Alert severity="error">{error}</Alert>}
+          <ErrorAlert error={error} />
           {registered && <Alert severity="success">Вы зарегистрированы, теперь войдите</Alert>}
           {mode === 'register' && (
-            <TextField required label="ФИО" value={fullName} onChange={(e) => setFullName(e.target.value)} {...fieldProps(errors, 'full_name')} slotProps={{ htmlInput: { autoComplete: 'name' } }} />
+            <TextField required label="ФИО" {...field('full_name')} slotProps={{ htmlInput: { autoComplete: 'name' } }} />
           )}
-          <TextField required type="email" label="Email" value={email} onChange={(e) => setEmail(e.target.value)} {...fieldProps(errors, 'email')} slotProps={{ htmlInput: { autoComplete: 'username' } }} />
+          <TextField required type="email" label="Email" {...field('email')} slotProps={{ htmlInput: { autoComplete: 'username' } }} />
           <TextField
             required
             type="password"
             label="Пароль"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            {...fieldProps(errors, 'password', mode === 'register' ? 'Не короче 8 символов' : undefined)}
+            {...field('password', mode === 'register' ? 'Не короче 8 символов' : undefined)}
             slotProps={{ htmlInput: mode === 'register' ? { autoComplete: 'new-password' } : { autoComplete: 'current-password' } }}
           />
           <Button type="submit" variant="contained" disabled={busy}>{mode === 'login' ? 'Войти' : 'Зарегистрироваться'}</Button>

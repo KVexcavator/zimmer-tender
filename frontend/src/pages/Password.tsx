@@ -2,45 +2,33 @@ import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { Alert, Button, Card, CardContent, Stack, TextField, Typography } from '@mui/material';
 import { useNavigate } from 'react-router-dom';
-import { api, errorMessage, fieldErrors, fieldProps } from '../api';
-import type { FieldErrors } from '../api';
+import { api } from '../api';
+import { ErrorAlert } from '../errors/ErrorAlert';
+import { CLIENT_TEXTS } from '../errors/texts';
+import { useForm } from '../errors/useForm';
 import { useSession } from '../session';
+
+const EMPTY = { current_password: '', password: '', repeat: '' };
 
 export function Password() {
   const { me, reload } = useSession();
   const navigate = useNavigate();
-  const [current, setCurrent] = useState('');
-  const [next, setNext] = useState('');
-  const [repeat, setRepeat] = useState('');
-  const [error, setError] = useState<string | null>(null);
-  const [errors, setErrors] = useState<FieldErrors>({});
+  const { busy, error, run, values, setValues, field } = useForm(EMPTY);
   const [changed, setChanged] = useState(false);
-  const [busy, setBusy] = useState(false);
   const forced = me?.must_change_password ?? false;
-  const mismatch = repeat !== '' && repeat !== next;
+  const mismatch = values.repeat !== '' && values.repeat !== values.password;
 
-  async function submit(event: FormEvent) {
+  function submit(event: FormEvent) {
     event.preventDefault();
     if (mismatch) return;
-    setError(null);
     setChanged(false);
-    setBusy(true);
-    const result = await api('/api/auth/password', {
-      method: 'POST',
-      body: JSON.stringify({ current_password: current, password: next }),
-    });
-    setErrors(fieldErrors(result));
-    if (!result.ok) {
-      setError(errorMessage(result));
-    } else {
-      setCurrent('');
-      setNext('');
-      setRepeat('');
+    const { current_password, password } = values;
+    return run(api('/api/auth/password', { method: 'POST', body: JSON.stringify({ current_password, password }) }), async () => {
+      setValues(EMPTY);
       setChanged(true);
       await reload();
       if (forced) navigate('/', { replace: true });
-    }
-    setBusy(false);
+    });
   }
 
   return (
@@ -49,11 +37,11 @@ export function Password() {
         <Stack component="form" spacing={2} onSubmit={submit}>
           <Typography variant="h5" component="h1">Смена пароля</Typography>
           {forced && <Alert severity="warning">Пароль временный. Задайте свой, чтобы продолжить работу.</Alert>}
-          {error && <Alert severity="error">{error}</Alert>}
+          <ErrorAlert error={error} />
           {changed && <Alert severity="success">Пароль изменён, остальные сессии завершены</Alert>}
-          <TextField required type="password" label={forced ? 'Временный пароль' : 'Текущий пароль'} value={current} onChange={(e) => setCurrent(e.target.value)} {...fieldProps(errors, 'current_password')} slotProps={{ htmlInput: { autoComplete: 'current-password' } }} />
-          <TextField required type="password" label="Новый пароль" value={next} onChange={(e) => setNext(e.target.value)} {...fieldProps(errors, 'password', 'Не короче 8 символов')} slotProps={{ htmlInput: { autoComplete: 'new-password', minLength: 8 } }} />
-          <TextField required type="password" label="Новый пароль ещё раз" error={mismatch} helperText={mismatch ? 'Пароли не совпадают' : undefined} value={repeat} onChange={(e) => setRepeat(e.target.value)} slotProps={{ htmlInput: { autoComplete: 'new-password' } }} />
+          <TextField required type="password" label={forced ? 'Временный пароль' : 'Текущий пароль'} {...field('current_password')} slotProps={{ htmlInput: { autoComplete: 'current-password' } }} />
+          <TextField required type="password" label="Новый пароль" {...field('password', 'Не короче 8 символов')} slotProps={{ htmlInput: { autoComplete: 'new-password', minLength: 8 } }} />
+          <TextField required type="password" label="Новый пароль ещё раз" {...field('repeat')} error={mismatch} helperText={mismatch ? CLIENT_TEXTS.PASSWORDS_DIFFER : undefined} slotProps={{ htmlInput: { autoComplete: 'new-password' } }} />
           <Button type="submit" variant="contained" disabled={busy || mismatch}>Сменить пароль</Button>
         </Stack>
       </CardContent>

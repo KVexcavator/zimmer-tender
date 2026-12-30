@@ -9,7 +9,7 @@ use axum::{
 use serde::Serialize;
 use utoipa::ToSchema;
 
-/// Коды ошибок. Новый код добавляется здесь и попадает в `docs/openapi.json`.
+/// Коды ошибок. Новый код добавляется здесь, в `docs/openapi.json` и в тексты фронта.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum ErrorCode {
@@ -71,40 +71,6 @@ impl ErrorCode {
             Self::ServiceUnavailable => StatusCode::SERVICE_UNAVAILABLE,
         }
     }
-
-    // TODO(2.6, пункт 5): тексты переезжают на фронт, сервер отдаёт только коды.
-    fn message(self) -> &'static str {
-        match self {
-            Self::BadRequest => "Запрос составлен неверно, проверьте данные",
-            Self::PayloadTooLarge => "Слишком много данных в одном запросе",
-            Self::UnsupportedMediaType => "Такой формат данных не поддерживается",
-            Self::RouteNotFound => "Такого адреса нет",
-            Self::MethodNotAllowed => "Это действие здесь недоступно",
-            Self::ValidationError => "Проверьте заполнение полей",
-            Self::NoChanges => "Нет изменений",
-            Self::InvalidCurrentPassword => "Неверный текущий пароль",
-            Self::Unauthorized => "Сессия завершена, войдите снова",
-            Self::AccountDisabled => "Учётная запись отключена",
-            Self::InvalidCredentials => "Неверный email или пароль",
-            Self::Forbidden => "Недостаточно прав",
-            Self::PasswordChangeRequired => "Смените пароль, чтобы продолжить",
-            Self::UserNotFound => "Пользователь не найден",
-            Self::SupplierNotFound => "Поставщик не найден",
-            Self::EmailTaken => "Этот email уже занят",
-            Self::BinTaken => "Этот БИН уже зарегистрирован",
-            Self::CannotDisableSelf => "Нельзя отключить самого себя",
-            Self::CannotChangeOwnRole => "Нельзя изменить свою роль",
-            Self::CannotResetOwnPassword => "Свой пароль меняйте на странице «Смена пароля»",
-            Self::SupplierRoleFixed => "Роль поставщика изменить нельзя",
-            Self::ProfileBlocked => "Профиль заблокирован, изменить его нельзя",
-            Self::StatusChanged => {
-                "Такое решение недоступно для текущего статуса, обновите страницу"
-            }
-            Self::TooManyAttempts => "Слишком много неудачных попыток, подождите 15 минут",
-            Self::InternalError => "Что-то пошло не так на нашей стороне",
-            Self::ServiceUnavailable => "Сервис временно недоступен, попробуйте через минуту",
-        }
-    }
 }
 
 /// Код в том же виде, что и в ответе: `INTERNAL_ERROR`.
@@ -115,7 +81,8 @@ impl fmt::Display for ErrorCode {
 }
 
 /// Что не так с отдельным полем запроса.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum FieldCode {
     Required,
     EmailFormat,
@@ -128,30 +95,33 @@ pub enum FieldCode {
 }
 
 impl FieldCode {
-    fn message(self) -> &'static str {
+    /// Числа, которые фронт подставит в текст.
+    fn params(self) -> BTreeMap<&'static str, usize> {
         match self {
-            Self::Required => "Заполните это поле",
-            Self::EmailFormat => "Укажите email в виде name@example.kz",
-            Self::BinFormat => "БИН должен содержать 12 цифр",
-            Self::TooShort => "Не короче 8 символов",
-            Self::SameAsCurrent => "Новый пароль должен отличаться от текущего",
-            Self::Wrong => "Неверное значение",
-            Self::NotAllowed => "Выберите значение из списка",
-            Self::Taken => "Уже занято",
+            Self::BinFormat => BTreeMap::from([("length", crate::suppliers::BIN_LENGTH)]),
+            Self::TooShort => BTreeMap::from([("min", crate::auth::PASSWORD_MIN_CHARS)]),
+            _ => BTreeMap::new(),
         }
     }
 }
 
-/// Единый формат ошибок API.
+/// Ошибка одного поля: код и числа для текста.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct FieldError {
+    pub code: FieldCode,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    #[schema(required = false, value_type = BTreeMap<String, usize>, example = json!({"length": 12}))]
+    pub params: BTreeMap<&'static str, usize>,
+}
+
+/// Единый формат ошибок API. Тексты для пользователя живут на фронте, в `src/errors/texts.ts`.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ErrorResponse {
     pub code: ErrorCode,
-    /// Текст для пользователя.
-    pub message: &'static str,
-    /// Ошибки отдельных полей запроса: имя поля и текст.
+    /// Ошибки отдельных полей запроса по имени поля.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    #[schema(required = false, value_type = BTreeMap<String, String>, example = json!({"bin": "БИН должен содержать 12 цифр"}))]
-    pub fields: BTreeMap<&'static str, &'static str>,
+    #[schema(required = false, value_type = BTreeMap<String, FieldError>, example = json!({"bin": {"code": "BIN_FORMAT", "params": {"length": 12}}}))]
+    pub fields: BTreeMap<&'static str, FieldError>,
     /// Номер обращения. Он же в заголовке `x-request-id` и в журнале сбоев.
     #[schema(example = "7f3a9c21")]
     pub request_id: String,
@@ -190,10 +160,18 @@ impl ApiError {
     }
 
     pub fn body(&self, request_id: &str) -> ErrorResponse {
-        let fields = self.fields.iter().map(|(k, v)| (*k, v.message()));
+        let fields = self.fields.iter().map(|(name, code)| {
+            let params = code.params();
+            (
+                *name,
+                FieldError {
+                    code: *code,
+                    params,
+                },
+            )
+        });
         ErrorResponse {
             code: self.code,
-            message: self.code.message(),
             fields: fields.collect(),
             request_id: request_id.to_string(),
         }

@@ -1,0 +1,66 @@
+/**
+ * Все тексты ошибок. Сервер присылает только коды и числа, список кодов в docs/openapi.json.
+ *
+ * TODO: место для перевода. Чтобы добавить язык, хватит таких же таблиц с другими текстами:
+ * сервер и экраны менять не нужно. В тестовом задании перевод не делается.
+ */
+
+/** Коды ответа сервера. */
+export const SERVER_TEXTS = {
+  BAD_REQUEST: 'Запрос составлен неверно, проверьте данные',
+  PAYLOAD_TOO_LARGE: 'Слишком много данных в одном запросе',
+  UNSUPPORTED_MEDIA_TYPE: 'Такой формат данных не поддерживается',
+  ROUTE_NOT_FOUND: 'Такого адреса нет',
+  METHOD_NOT_ALLOWED: 'Это действие здесь недоступно',
+  VALIDATION_ERROR: 'Проверьте заполнение полей',
+  NO_CHANGES: 'Нет изменений',
+  INVALID_CURRENT_PASSWORD: 'Неверный текущий пароль',
+  UNAUTHORIZED: 'Сессия завершена, войдите снова',
+  ACCOUNT_DISABLED: 'Учётная запись отключена',
+  INVALID_CREDENTIALS: 'Неверный email или пароль',
+  FORBIDDEN: 'Недостаточно прав',
+  PASSWORD_CHANGE_REQUIRED: 'Смените пароль, чтобы продолжить',
+  USER_NOT_FOUND: 'Пользователь не найден',
+  SUPPLIER_NOT_FOUND: 'Поставщик не найден',
+  EMAIL_TAKEN: 'Этот email уже занят',
+  BIN_TAKEN: 'Этот БИН уже зарегистрирован',
+  CANNOT_DISABLE_SELF: 'Нельзя отключить самого себя',
+  CANNOT_CHANGE_OWN_ROLE: 'Нельзя изменить свою роль',
+  CANNOT_RESET_OWN_PASSWORD: 'Свой пароль меняйте на странице «Смена пароля»',
+  SUPPLIER_ROLE_FIXED: 'Роль поставщика изменить нельзя',
+  PROFILE_BLOCKED: 'Профиль заблокирован, изменить его нельзя',
+  STATUS_CHANGED: 'Статус уже изменился. Обновите страницу',
+  TOO_MANY_ATTEMPTS: 'Слишком много неудачных попыток, подождите 15 минут',
+  INTERNAL_ERROR: 'Что-то пошло не так на нашей стороне',
+  SERVICE_UNAVAILABLE: 'Сервис временно недоступен. Попробуйте через минуту',
+} as const;
+
+/** Ошибки, которые возникают в браузере. */
+export const CLIENT_TEXTS = {
+  NETWORK_ERROR: 'Нет связи с сервисом. Проверьте интернет и попробуйте ещё раз',
+  COPY_FAILED: 'Не удалось скопировать, выделите текст вручную',
+  PASSWORDS_DIFFER: 'Пароли не совпадают',
+} as const;
+
+/** Коды ошибок полей. Числа из ответа подставляются вместо `{имя}`. */
+export const FIELD_TEXTS = {
+  REQUIRED: 'Заполните это поле',
+  EMAIL_FORMAT: 'Укажите email в виде name@example.kz',
+  BIN_FORMAT: 'БИН должен содержать {length} цифр',
+  TOO_SHORT: 'Не короче {min} символов',
+  SAME_AS_CURRENT: 'Новый пароль должен отличаться от текущего',
+  WRONG: 'Неверное значение',
+  NOT_ALLOWED: 'Выберите значение из списка',
+  TAKEN: 'Уже занято',
+} as const;
+
+/** Уточнения для отдельных полей: `поле.КОД`. */
+export const NAMED_FIELD_TEXTS: Partial<Record<`${string}.${keyof typeof FIELD_TEXTS}`, string>> = {
+  'full_name.REQUIRED': 'Укажите имя',
+  'name.REQUIRED': 'Укажите название компании',
+  'reason.REQUIRED': 'Укажите причину решения',
+  'role.NOT_ALLOWED': 'Выберите роль сотрудника',
+  'current_password.WRONG': SERVER_TEXTS.INVALID_CURRENT_PASSWORD,
+  'email.TAKEN': SERVER_TEXTS.EMAIL_TAKEN,
+  'bin.TAKEN': SERVER_TEXTS.BIN_TAKEN,
+};

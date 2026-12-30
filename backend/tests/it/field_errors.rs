@@ -98,20 +98,21 @@ type Case<'a> = (
     Vec<&'a str>,
 );
 
-/// Имена полей с ошибками. Каждый текст должен быть на русском.
+/// Имена полей с ошибками. Сервер отдаёт коды, текстов в ответе нет.
 fn fields(response: &Value) -> Vec<&str> {
-    let is_russian = |v: &Value| {
-        v.as_str()
-            .unwrap()
-            .chars()
-            .any(|c| ('а'..='я').contains(&c))
-    };
-    assert!(is_russian(&response["message"]), "{response}");
+    assert!(response["code"].is_string(), "{response}");
+    assert!(response.to_string().is_ascii(), "{response}");
     let Some(fields) = response.get("fields") else {
         return Vec::new();
     };
     let fields = fields.as_object().unwrap();
-    assert!(fields.values().all(is_russian), "{response}");
+    for error in fields.values() {
+        match error["code"].as_str().unwrap() {
+            "TOO_SHORT" => assert_eq!(error["params"], json!({"min": 8})),
+            "BIN_FORMAT" => assert_eq!(error["params"], json!({"length": 12})),
+            _ => assert!(error.get("params").is_none(), "{response}"),
+        }
+    }
     fields.keys().map(String::as_str).collect()
 }
 

@@ -1295,7 +1295,7 @@
       },
       "ErrorCode": {
         "type": "string",
-        "description": "Коды ошибок. Новый код добавляется здесь и попадает в `docs/openapi.json`.",
+        "description": "Коды ошибок. Новый код добавляется здесь, в `docs/openapi.json` и в тексты фронта.",
         "enum": [
           "BAD_REQUEST",
           "PAYLOAD_TOO_LARGE",
@@ -1327,10 +1327,9 @@
       },
       "ErrorResponse": {
         "type": "object",
-        "description": "Единый формат ошибок API.",
+        "description": "Единый формат ошибок API. Тексты для пользователя живут на фронте, в `src/errors/texts.ts`.",
         "required": [
           "code",
-          "message",
           "request_id"
         ],
         "properties": {
@@ -1339,25 +1338,65 @@
           },
           "fields": {
             "type": "object",
-            "description": "Ошибки отдельных полей запроса: имя поля и текст.",
+            "description": "Ошибки отдельных полей запроса по имени поля.",
             "additionalProperties": {
-              "type": "string"
+              "$ref": "#/components/schemas/FieldError"
             },
             "propertyNames": {
               "type": "string"
             },
             "example": {
-              "bin": "БИН должен содержать 12 цифр"
+              "bin": {
+                "code": "BIN_FORMAT",
+                "params": {
+                  "length": 12
+                }
+              }
             }
-          },
-          "message": {
-            "type": "string",
-            "description": "Текст для пользователя."
           },
           "request_id": {
             "type": "string",
             "description": "Номер обращения. Он же в заголовке `x-request-id` и в журнале сбоев.",
             "example": "7f3a9c21"
+          }
+        }
+      },
+      "FieldCode": {
+        "type": "string",
+        "description": "Что не так с отдельным полем запроса.",
+        "enum": [
+          "REQUIRED",
+          "EMAIL_FORMAT",
+          "BIN_FORMAT",
+          "TOO_SHORT",
+          "SAME_AS_CURRENT",
+          "WRONG",
+          "NOT_ALLOWED",
+          "TAKEN"
+        ]
+      },
+      "FieldError": {
+        "type": "object",
+        "description": "Ошибка одного поля: код и числа для текста.",
+        "required": [
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/FieldCode"
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "propertyNames": {
+              "type": "string"
+            },
+            "example": {
+              "length": 12
+            }
           }
         }
       },

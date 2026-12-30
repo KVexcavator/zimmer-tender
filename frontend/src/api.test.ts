@@ -77,7 +77,7 @@ describe('обновление сессии', () => {
   it.each([500, 0])('сбой сервера (%s) не завершает сессию', async (status) => {
     refreshStatus = status;
     const listener = listen();
-    expect((await client.api('/a')).ok).toBe(false);
+    expect(await client.api('/a')).toMatchObject({ ok: false, error: { code: 'SERVICE_UNAVAILABLE' } });
     expect(count('/a')).toBe(1);
     expect(listener.expired).not.toHaveBeenCalled();
   });
@@ -106,6 +106,17 @@ describe('обновление сессии', () => {
 it('недоступный сервер возвращает ошибку, а не исключение', async () => {
   vi.stubGlobal('fetch', async () => { throw new TypeError('network'); });
   const result = await client.api('/a');
-  expect(result).toEqual({ ok: false, status: 0, body: null });
-  expect(client.errorMessage(result)).toContain('Сервер недоступен');
+  expect(result).toMatchObject({ ok: false, status: 0, error: { code: 'NETWORK_ERROR' } });
+});
+
+it('успех без JSON считается ошибкой', async () => {
+  vi.stubGlobal('fetch', async () => new Response('<html>', { status: 200 }));
+  expect(await client.api('/a')).toMatchObject({ ok: false, error: { code: 'INTERNAL_ERROR' } });
+});
+
+it('требование сменить пароль доходит до сессии', async () => {
+  const listener = listen();
+  vi.stubGlobal('fetch', async () => Response.json({ code: 'PASSWORD_CHANGE_REQUIRED' }, { status: 403 }));
+  await client.api('/a');
+  expect(listener.passwordChangeRequired).toHaveBeenCalledTimes(1);
 });

@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { Alert, Button, Card, CardContent, Dialog, DialogActions, DialogContent, DialogTitle, Stack, TextField, Typography } from '@mui/material';
+import { Button, Card, CardContent, Dialog, DialogActions, DialogContent, DialogTitle, Stack, TextField, Typography } from '@mui/material';
 import { Link, useParams } from 'react-router-dom';
 import { StatusChip } from '../StatusChip';
-import { api, errorMessage, fieldErrors, fieldProps } from '../api';
-import type { FieldErrors } from '../api';
+import { api } from '../api';
+import { ErrorAlert } from '../errors/ErrorAlert';
+import { useForm } from '../errors/useForm';
 import { useSession } from '../session';
 import { DECISIONS } from '../supplier';
 import type { Decision, Supplier } from '../supplier';
@@ -16,7 +17,7 @@ export function SupplierCard() {
   const { data: supplier, error, reload } = useLoad<Supplier>(`/api/suppliers/${id}`);
   const [decision, setDecision] = useState<Decision | null>(null);
 
-  if (error) return <Alert severity="error">{error}</Alert>;
+  if (error) return <ErrorAlert error={error} />;
   if (!supplier) return <Typography>Загрузка…</Typography>;
 
   const rows = [
@@ -64,23 +65,14 @@ export function SupplierCard() {
 }
 
 function DecisionDialog({ supplier, decision, onClose, onDone }: { supplier: Supplier; decision: Decision; onClose: () => void; onDone: () => void }) {
-  const [reason, setReason] = useState('');
-  const [errors, setErrors] = useState<FieldErrors>({});
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const { busy, error, run, values, field } = useForm({ reason: '' });
 
-  async function submit(event: FormEvent) {
+  function submit(event: FormEvent) {
     event.preventDefault();
-    setBusy(true);
-    const result = await api(`/api/suppliers/${supplier.id}/decision`, {
+    return run(api(`/api/suppliers/${supplier.id}/decision`, {
       method: 'POST',
-      body: JSON.stringify({ status: decision.status, reason }),
-    });
-    setBusy(false);
-    if (result.ok) return onDone();
-    const fields = fieldErrors(result);
-    setErrors(fields);
-    setError(fields.reason ? null : errorMessage(result));
+      body: JSON.stringify({ status: decision.status, reason: values.reason }),
+    }), onDone);
   }
 
   return (
@@ -89,8 +81,8 @@ function DecisionDialog({ supplier, decision, onClose, onDone }: { supplier: Sup
         <DialogTitle>{decision.label}: {supplier.name}</DialogTitle>
         <DialogContent>
           <Stack spacing={2} sx={{ pt: 1 }}>
-            {error && <Alert severity="error">{error}</Alert>}
-            <TextField autoFocus required multiline minRows={2} label="Причина" value={reason} onChange={(e) => setReason(e.target.value)} {...fieldProps(errors, 'reason', 'Её увидит поставщик')} />
+            <ErrorAlert error={error} />
+            <TextField autoFocus required multiline minRows={2} label="Причина" {...field('reason', 'Её увидит поставщик')} />
           </Stack>
         </DialogContent>
         <DialogActions>

@@ -1,3 +1,6 @@
+import { clientError, serverError } from './errors/appError';
+import type { AppError } from './errors/appError';
+
 export type Me = {
   id: number;
   email: string;
@@ -60,7 +63,9 @@ function send(path: string, options: RequestInit): Promise<Response> {
   return fetch(path, { ...options, headers, credentials: 'include' });
 }
 
-export type ApiResult<T> = { ok: boolean; status: number; body: T | null };
+export type ApiResult<T> =
+  | { ok: true; status: number; body: T }
+  | { ok: false; status: number; error: AppError };
 
 export async function api<T>(path: string, options: RequestInit = {}, retry = true): Promise<ApiResult<T>> {
   let response: Response;
@@ -73,31 +78,19 @@ export async function api<T>(path: string, options: RequestInit = {}, retry = tr
       const result = renewed ? 'ok' : await refreshSession();
       if (result === 'ok') response = await send(path, options);
       if (result === 'expired') sessionListener?.expired();
+      // Сессия могла уцелеть, поэтому это сбой сервиса, а не конец сессии.
+      if (result === 'failed') return { ok: false, status: 503, error: serverError(503, null) };
     }
   } catch {
-    return { ok: false, status: 0, body: null };
+    return { ok: false, status: 0, error: clientError('NETWORK_ERROR') };
   }
 
-  let body: T | null = null;
-  try { body = await response.json(); } catch { body = null; }
-  if (response.status === 403 && (body as { code?: string } | null)?.code === 'PASSWORD_CHANGE_REQUIRED') {
-    sessionListener?.passwordChangeRequired();
-  }
-  return { ok: response.ok, status: response.status, body };
-}
+  const { ok, status } = response;
+  let body: unknown;
+  try { body = await response.json(); } catch { body = undefined; }
+  if (ok && body !== undefined) return { ok, status, body: body as T };
 
-export function errorMessage(result: { body: unknown }): string {
-  return (result.body as { message?: string } | null)?.message || 'Сервер недоступен, попробуйте ещё раз';
-}
-
-export type FieldErrors = Partial<Record<string, string>>;
-
-/** Ошибки полей из ответа сервера: `{ bin: 'БИН должен содержать 12 цифр' }`. */
-export function fieldErrors(result: { body: unknown }): FieldErrors {
-  return (result.body as { fields?: FieldErrors } | null)?.fields ?? {};
-}
-
-/** Свойства TextField для показа ошибки поля вместо обычной подсказки. */
-export function fieldProps(errors: FieldErrors, name: string, hint?: string) {
-  return { error: name in errors, helperText: errors[name] ?? hint };
+  const error = serverError(status, body);
+  if (error.code === 'PASSWORD_CHANGE_REQUIRED') sessionListener?.passwordChangeRequired();
+  return { ok: false, status, error };
 }

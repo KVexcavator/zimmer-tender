@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { Alert, Link, MenuItem, Paper, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography } from '@mui/material';
+import { Link, MenuItem, Paper, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography } from '@mui/material';
 import { Link as RouterLink } from 'react-router-dom';
 import { StatusChip } from '../StatusChip';
+import { ErrorAlert } from '../errors/ErrorAlert';
 import { STATUSES } from '../supplier';
 import type { Supplier, SupplierStatus } from '../supplier';
 import { useLoad } from '../useLoad';
@@ -10,7 +11,7 @@ export function Suppliers() {
   const { data: suppliers, error } = useLoad<Supplier[]>('/api/suppliers');
   const [filter, setFilter] = useState<SupplierStatus | 'all'>('all');
 
-  if (error) return <Alert severity="error">{error}</Alert>;
+  if (error) return <ErrorAlert error={error} />;
   if (!suppliers) return <Typography>Загрузка…</Typography>;
   const shown = suppliers.filter((supplier) => filter === 'all' || supplier.status === filter);
 

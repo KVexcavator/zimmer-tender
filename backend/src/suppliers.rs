@@ -44,6 +44,8 @@ pub struct SupplierStatusResponse {
     status: String,
 }
 
+pub(crate) const BIN_LENGTH: usize = 12;
+
 macro_rules! select_view {
     () => {
         "SELECT s.id,s.name,s.bin,s.address,s.phone,s.contact_person,s.status,s.decision_reason, \
@@ -104,7 +106,7 @@ pub async fn update_profile(
     let user = access.0;
     let mut errors = FieldErrors::default();
     errors.filled("name", &body.name);
-    let bin_valid = body.bin.len() == 12 && body.bin.chars().all(|c| c.is_ascii_digit());
+    let bin_valid = body.bin.len() == BIN_LENGTH && body.bin.chars().all(|c| c.is_ascii_digit());
     errors.require(bin_valid, "bin", FieldCode::BinFormat);
     errors.finish()?;
 

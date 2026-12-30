@@ -1,10 +1,12 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { Alert, Button, Chip, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, MenuItem, Paper, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography } from '@mui/material';
+import { Button, Chip, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, MenuItem, Paper, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography } from '@mui/material';
 import { ROLE_LABELS } from '../access';
 import type { Role } from '../access';
-import { api, errorMessage, fieldErrors, fieldProps } from '../api';
-import type { FieldErrors } from '../api';
+import { api } from '../api';
+import { clientError } from '../errors/appError';
+import { ErrorAlert } from '../errors/ErrorAlert';
+import { useForm, useRequest } from '../errors/useForm';
 import { useSession } from '../session';
 import { useLoad } from '../useLoad';
 
@@ -27,7 +29,7 @@ export function Users() {
   const { data: users, error, reload } = useLoad<User[]>('/api/admin/users');
   const [action, setAction] = useState<Action | null>(null);
 
-  if (error) return <Alert severity="error">{error}</Alert>;
+  if (error) return <ErrorAlert error={error} />;
   if (!users) return <Typography>Загрузка…</Typography>;
 
   const close = () => setAction(null);
@@ -88,32 +90,25 @@ type DialogProps<U> = { user: U; onClose: () => void; onDone: () => void };
 
 function UserDialog({ user, onClose, onDone }: DialogProps<User | null>) {
   const { me, reload: reloadMe } = useSession();
-  const [form, setForm] = useState({
+  const { busy, error, run, values: form, field } = useForm({
     full_name: user?.full_name ?? '',
     email: user?.email ?? '',
-    role: user?.role ?? 'manager',
+    role: user?.role ?? 'manager' as string,
     password: '',
   });
-  const [errors, setErrors] = useState<FieldErrors>({});
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
   const isSelf = user?.id === me?.id;
   const roleLocked = isSelf || user?.role === 'supplier';
 
-  async function submit(event: FormEvent) {
+  function submit(event: FormEvent) {
     event.preventDefault();
-    setBusy(true);
     const { full_name, email, role, password } = form;
-    const result = user
-      ? await api(`/api/admin/users/${user.id}`, { method: 'PATCH', body: JSON.stringify(roleLocked ? { full_name, email } : { full_name, email, role }) })
-      : await api('/api/admin/users', { method: 'POST', body: JSON.stringify({ full_name, email, role, password }) });
-    setBusy(false);
-    if (result.ok) {
+    const request = user
+      ? api(`/api/admin/users/${user.id}`, { method: 'PATCH', body: JSON.stringify(roleLocked ? { full_name, email } : { full_name, email, role }) })
+      : api('/api/admin/users', { method: 'POST', body: JSON.stringify({ full_name, email, role, password }) });
+    return run(request, async () => {
       if (isSelf) await reloadMe();
-      return onDone();
-    }
-    setErrors(fieldErrors(result));
-    setError(errorMessage(result));
+      onDone();
+    });
   }
 
   return (
@@ -122,16 +117,16 @@ function UserDialog({ user, onClose, onDone }: DialogProps<User | null>) {
         <DialogTitle>{user ? 'Изменить пользователя' : 'Новый сотрудник'}</DialogTitle>
         <DialogContent>
           <Stack spacing={2} sx={{ pt: 1 }}>
-            {error && <Alert severity="error">{error}</Alert>}
-            <TextField required label="Имя" value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} {...fieldProps(errors, 'full_name')} />
-            <TextField required label="Email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} {...fieldProps(errors, 'email')} />
-            <TextField select label="Роль" disabled={roleLocked} value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value as Role })} {...fieldProps(errors, 'role')}>
+            <ErrorAlert error={error} />
+            <TextField required label="Имя" {...field('full_name')} />
+            <TextField required label="Email" {...field('email')} />
+            <TextField select label="Роль" disabled={roleLocked} {...field('role')}>
               {(user?.role === 'supplier' ? (['supplier'] as Role[]) : STAFF_ROLES).map((role) => (
                 <MenuItem key={role} value={role}>{ROLE_LABELS[role]}</MenuItem>
               ))}
             </TextField>
             {!user && (
-              <TextField required label="Первый пароль" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} {...fieldProps(errors, 'password', 'Не короче 8 символов. При первом входе сотрудник сменит его.')} slotProps={{ htmlInput: { autoComplete: 'off' } }} />
+              <TextField required label="Первый пароль" {...field('password', 'Не короче 8 символов. При первом входе сотрудник сменит его.')} slotProps={{ htmlInput: { autoComplete: 'off' } }} />
             )}
           </Stack>
         </DialogContent>
@@ -145,25 +140,19 @@ function UserDialog({ user, onClose, onDone }: DialogProps<User | null>) {
 }
 
 function ToggleDialog({ user, onClose, onDone }: DialogProps<User>) {
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  async function confirm() {
-    setBusy(true);
-    const result = await api(`/api/admin/users/${user.id}`, { method: 'PATCH', body: JSON.stringify({ is_active: !user.is_active }) });
-    setBusy(false);
-    if (result.ok) onDone();
-    else setError(errorMessage(result));
-  }
+  const { busy, error, run } = useRequest();
+  const confirm = () => run(api(`/api/admin/users/${user.id}`, { method: 'PATCH', body: JSON.stringify({ is_active: !user.is_active }) }), onDone);
 
   return (
     <Dialog open onClose={onClose}>
       <DialogTitle>{user.is_active ? 'Отключить' : 'Включить'}: {user.full_name}?</DialogTitle>
       <DialogContent>
-        {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
-        <DialogContentText>
-          {user.is_active ? 'Пользователь сразу потеряет доступ, все его сессии завершатся.' : 'Пользователь снова сможет войти со своим паролем.'}
-        </DialogContentText>
+        <Stack spacing={2}>
+          <ErrorAlert error={error} />
+          <DialogContentText>
+            {user.is_active ? 'Пользователь сразу потеряет доступ, все его сессии завершатся.' : 'Пользователь снова сможет войти со своим паролем.'}
+          </DialogContentText>
+        </Stack>
       </DialogContent>
       <DialogActions>
         <Button onClick={onClose}>Отмена</Button>
@@ -176,27 +165,19 @@ function ToggleDialog({ user, onClose, onDone }: DialogProps<User>) {
 function ResetDialog({ user, onClose, onDone }: DialogProps<User>) {
   const [password, setPassword] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  async function confirm() {
-    setBusy(true);
-    const result = await api<{ temporary_password: string }>(`/api/admin/users/${user.id}/reset-password`, { method: 'POST' });
-    setBusy(false);
-    if (result.ok && result.body) {
-      setError(null);
-      setPassword(result.body.temporary_password);
-    } else {
-      setError(errorMessage(result));
-    }
-  }
+  const { busy, error, setError, run } = useRequest();
+  const confirm = () => run(
+    api<{ temporary_password: string }>(`/api/admin/users/${user.id}/reset-password`, { method: 'POST' }),
+    (body) => setPassword(body.temporary_password),
+  );
 
   async function copy(text: string) {
     try {
       await navigator.clipboard.writeText(text);
       setCopied(true);
+      setError(null);
     } catch {
-      setError('Не удалось скопировать, выделите пароль вручную');
+      setError(clientError('COPY_FAILED'));
     }
   }
 
@@ -207,7 +188,7 @@ function ResetDialog({ user, onClose, onDone }: DialogProps<User>) {
         <DialogTitle>Временный пароль: {user.full_name}</DialogTitle>
         <DialogContent>
           <Stack spacing={2}>
-            {error && <Alert severity="warning">{error}</Alert>}
+            <ErrorAlert error={error} severity="warning" />
             <DialogContentText>Передайте его сотруднику. После закрытия окна пароль больше не показывается.</DialogContentText>
             <Typography sx={{ fontFamily: 'monospace', userSelect: 'all', wordBreak: 'break-all' }}>{password}</Typography>
           </Stack>
@@ -224,8 +205,10 @@ function ResetDialog({ user, onClose, onDone }: DialogProps<User>) {
     <Dialog open onClose={onClose}>
       <DialogTitle>Сбросить пароль: {user.full_name}?</DialogTitle>
       <DialogContent>
-        {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
-        <DialogContentText>Старый пароль перестанет работать, все сессии завершатся. Вы получите временный пароль.</DialogContentText>
+        <Stack spacing={2}>
+          <ErrorAlert error={error} />
+          <DialogContentText>Старый пароль перестанет работать, все сессии завершатся. Вы получите временный пароль.</DialogContentText>
+        </Stack>
       </DialogContent>
       <DialogActions>
         <Button onClick={onClose}>Отмена</Button>
