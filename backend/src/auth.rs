@@ -207,6 +207,20 @@ pub async fn login(
     headers: HeaderMap,
     Json(body): Json<Credentials>,
 ) -> Response {
+    let email = body.email.trim().to_lowercase();
+    let client_ip = ip(&headers).unwrap_or_else(|| "unknown".to_string());
+
+    if matches!(
+        recent_failed_login_count(&state, &email, &client_ip).await,
+        Ok(count) if count >= 5
+    ) {
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(serde_json::json!({"code":"TOO_MANY_ATTEMPTS","message":"слишком много неудачных попыток входа"})),
+        )
+            .into_response();
+    }
+
     let wrong = (
         StatusCode::UNAUTHORIZED,
         Json(
@@ -219,6 +233,7 @@ pub async fn login(
     let row = match row {
         Ok(Some(row)) => row,
         Ok(None) => {
+            record_failed_login(&state, &email, &client_ip).await;
             audit(
                 &state,
                 None,
@@ -236,6 +251,7 @@ pub async fn login(
     let role: String = row.try_get("role").unwrap_or_default();
     let active: bool = row.try_get("is_active").unwrap_or(false);
     if !active || !verify_password(&body.password, &hash) {
+        record_failed_login(&state, &email, &client_ip).await;
         audit(
             &state,
             Some(id),
@@ -759,4 +775,26 @@ fn refresh_cookie(state: &AppState, token: &str) -> String {
         7 * 24 * 60 * 60,
         secure.trim_start()
     )
+}
+
+async fn recent_failed_login_count(
+    state: &AppState,
+    email: &str,
+    ip: &str,
+) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT COUNT(*) FROM login_attempts WHERE email=$1 AND ip=$2 AND attempted_at >= now()-interval '15 minutes'",
+    )
+    .bind(email)
+    .bind(ip)
+    .fetch_one(&state.pool)
+    .await
+}
+
+async fn record_failed_login(state: &AppState, email: &str, ip: &str) {
+    let _ = sqlx::query("INSERT INTO login_attempts (email, ip) VALUES ($1,$2)")
+        .bind(email)
+        .bind(ip)
+        .execute(&state.pool)
+        .await;
 }
