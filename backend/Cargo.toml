@@ -30,3 +30,10 @@ uuid = { version = "1.30.0", features = ["v4"] }
 
 [dev-dependencies]
 tower = { version = "0.5.3", features = ["util"] }
+
+# Argon2 без оптимизации занимает секунды на каждый пароль.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
