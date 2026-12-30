@@ -50,7 +50,7 @@
 
 **Готово:** табличный тест `role_matrix` по всем эндпоинтам и ролям, включая запрос без токена.
 
-### [ ] 5. Refresh без гонок
+### [x] 5. Refresh без гонок
 - В одной транзакции: `UPDATE ... SET used_at = now() WHERE token_hash = $1 AND used_at IS NULL AND revoked_at IS NULL AND expires_at > now() RETURNING ...`.
 - Если строка не вернулась, а токен с `used_at` существует, отозвать всю семью и записать `auth.refresh_reuse`.
 - Отзыв должен быть закоммичен, хотя ответ `401`.

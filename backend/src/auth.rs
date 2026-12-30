@@ -370,44 +370,6 @@ pub async fn refresh(State(state): State<AppState>, headers: HeaderMap) -> Respo
     };
 
     let hash = refresh_hash(token);
-    let row = sqlx::query("SELECT rt.id,rt.user_id,rt.family_id,rt.used_at,rt.revoked_at,rt.expires_at,u.role,u.is_active FROM refresh_tokens rt JOIN users u ON u.id=rt.user_id WHERE rt.token_hash=$1")
-        .bind(hash).fetch_optional(&state.pool).await;
-    let Ok(Some(row)) = row else {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(serde_json::json!({"code":"UNAUTHORIZED","message":"refresh token invalid"})),
-        )
-            .into_response();
-    };
-
-    let used: Option<chrono::DateTime<chrono::Utc>> = row.try_get("used_at").ok();
-    let revoked: Option<chrono::DateTime<chrono::Utc>> = row.try_get("revoked_at").ok();
-    let expires: chrono::DateTime<chrono::Utc> = row.try_get("expires_at").unwrap_or_default();
-    let active: bool = row.try_get("is_active").unwrap_or(false);
-    let family: Uuid = row.try_get("family_id").unwrap_or_default();
-    let user_id: i64 = row.try_get("user_id").unwrap_or(0);
-    let role: String = row.try_get("role").unwrap_or_default();
-
-    if !active || used.is_some() || revoked.is_some() || expires <= chrono::Utc::now() {
-        let _ = sqlx::query("UPDATE refresh_tokens SET revoked_at=now() WHERE family_id=$1")
-            .bind(family)
-            .execute(&state.pool)
-            .await;
-        audit(
-            &state,
-            Some(user_id),
-            "refresh.reuse",
-            ip(&headers).as_deref(),
-            serde_json::json!({}),
-        )
-        .await;
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(serde_json::json!({"code":"UNAUTHORIZED","message":"refresh token invalid"})),
-        )
-            .into_response();
-    }
-
     let mut tx =
         match state.pool.begin().await {
             Ok(v) => v,
@@ -417,21 +379,92 @@ pub async fn refresh(State(state): State<AppState>, headers: HeaderMap) -> Respo
             )
                 .into_response(),
         };
-    let old_id: i64 = row.try_get("id").unwrap_or(0);
-    let update = sqlx::query("UPDATE refresh_tokens SET used_at=now() WHERE id=$1 AND used_at IS NULL AND revoked_at IS NULL")
-        .bind(old_id).execute(&mut *tx).await;
-    if update.is_err() {
+
+    let row = sqlx::query(
+        "UPDATE refresh_tokens rt \
+         SET used_at=now() \
+         WHERE rt.token_hash=$1 \
+           AND rt.used_at IS NULL \
+           AND rt.revoked_at IS NULL \
+           AND rt.expires_at > now() \
+         RETURNING rt.id, rt.user_id, rt.family_id",
+    )
+    .bind(&hash)
+    .fetch_optional(&mut *tx)
+    .await;
+
+    let Ok(Some(row)) = row else {
+        let reuse = sqlx::query(
+            "SELECT rt.family_id, rt.user_id, rt.used_at, rt.revoked_at, rt.expires_at \
+             FROM refresh_tokens rt WHERE rt.token_hash=$1",
+        )
+        .bind(&hash)
+        .fetch_optional(&mut *tx)
+        .await;
+
+        if let Ok(Some(reuse_row)) = reuse {
+            let family: Uuid = reuse_row.try_get("family_id").unwrap_or_default();
+            let user_id: i64 = reuse_row.try_get("user_id").unwrap_or(0);
+            let revoke =
+                sqlx::query("UPDATE refresh_tokens SET revoked_at=now() WHERE family_id=$1")
+                    .bind(family)
+                    .execute(&mut *tx)
+                    .await;
+            if revoke.is_ok() {
+                let _ = crate::audit::record(
+                    &mut tx,
+                    Some(user_id),
+                    "auth.refresh_reuse",
+                    "refresh_token",
+                    None,
+                    ip(&headers).as_deref(),
+                    serde_json::json!({}),
+                )
+                .await;
+            }
+        }
+
+        tx.commit().await.ok();
         return (
             StatusCode::UNAUTHORIZED,
             Json(serde_json::json!({"code":"UNAUTHORIZED","message":"refresh token invalid"})),
         )
             .into_response();
+    };
+
+    let user_id: i64 = row.try_get("user_id").unwrap_or(0);
+    let family: Uuid = row.try_get("family_id").unwrap_or_default();
+    let role_row = sqlx::query("SELECT role,is_active,must_change_password FROM users WHERE id=$1")
+        .bind(user_id)
+        .fetch_optional(&mut *tx)
+        .await;
+    let Ok(Some(role_row)) = role_row else {
+        let _ = tx.rollback().await;
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({"code":"UNAUTHORIZED","message":"refresh token invalid"})),
+        )
+            .into_response();
+    };
+    let active: bool = role_row.try_get("is_active").unwrap_or(false);
+    if !active {
+        let _ = sqlx::query("UPDATE refresh_tokens SET revoked_at=now() WHERE family_id=$1")
+            .bind(family)
+            .execute(&mut *tx)
+            .await;
+        tx.commit().await.ok();
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({"code":"UNAUTHORIZED","message":"user inactive"})),
+        )
+            .into_response();
     }
+    let role: String = role_row.try_get("role").unwrap_or_default();
 
     let new_refresh = Uuid::new_v4().simple().to_string() + &Uuid::new_v4().simple().to_string();
     let new_hash = refresh_hash(&new_refresh);
     let expires = chrono::Utc::now() + chrono::Duration::days(7);
-    let _ = sqlx::query(
+    let inserted = sqlx::query(
         "INSERT INTO refresh_tokens (user_id,family_id,token_hash,expires_at) VALUES ($1,$2,$3,$4)",
     )
     .bind(user_id)
@@ -440,26 +473,46 @@ pub async fn refresh(State(state): State<AppState>, headers: HeaderMap) -> Respo
     .bind(expires)
     .execute(&mut *tx)
     .await;
-    let access =
-        match access_token(&state, user_id, &role) {
-            Ok(v) => v,
-            Err(_) => return (
+    if inserted.is_err() {
+        let _ = tx.rollback().await;
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({"code":"DATABASE_ERROR","message":"refresh rotation failed"})),
+        )
+            .into_response();
+    }
+
+    let access = match access_token(&state, user_id, &role) {
+        Ok(v) => v,
+        Err(_) => {
+            let _ = tx.rollback().await;
+            return (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(
                     serde_json::json!({"code":"CONFIG_ERROR","message":"JWT configuration error"}),
                 ),
             )
-                .into_response(),
-        };
-    tx.commit().await.ok();
-    audit(
-        &state,
+                .into_response();
+        }
+    };
+
+    let _ = crate::audit::record(
+        &mut tx,
         Some(user_id),
-        "refresh.success",
-        crate::auth::ip(&headers).as_deref(),
+        "auth.refresh",
+        "refresh_token",
+        None,
+        ip(&headers).as_deref(),
         serde_json::json!({}),
     )
     .await;
+    if tx.commit().await.is_err() {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({"code":"DATABASE_ERROR","message":"refresh rotation failed"})),
+        )
+            .into_response();
+    }
 
     let mut response = (
         StatusCode::OK,
