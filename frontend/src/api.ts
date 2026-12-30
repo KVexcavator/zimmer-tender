@@ -7,48 +7,81 @@ export type Me = {
 };
 
 let accessToken: string | null = null;
-let passwordChangeListener: (() => void) | null = null;
+let refreshing: Promise<RefreshResult> | null = null;
 
-/** Сообщает, что сервер требует сменить пароль. Возвращает отписку. */
-export function onPasswordChangeRequired(listener: () => void): () => void {
-  passwordChangeListener = listener;
-  return () => { if (passwordChangeListener === listener) passwordChangeListener = null; };
+/** `expired`: сервер отказал, нужен вход. `failed`: сервер не ответил, сессия могла уцелеть. */
+type RefreshResult = 'ok' | 'expired' | 'failed';
+
+type SessionListener = { passwordChangeRequired: () => void; expired: () => void };
+let sessionListener: SessionListener | null = null;
+
+/** Сообщает о требовании сменить пароль и о конце сессии. Возвращает отписку. */
+export function onSessionEvent(listener: SessionListener): () => void {
+  sessionListener = listener;
+  return () => { if (sessionListener === listener) sessionListener = null; };
 }
 
 export function setAccessToken(token: string | null) {
   accessToken = token;
 }
 
-export async function refreshSession(): Promise<string | null> {
+async function exchange(): Promise<RefreshResult> {
   try {
-    const response = await fetch('/api/auth/refresh', { method: 'POST', credentials: 'include' });
-    if (!response.ok) return null;
-    const body = await response.json();
-    accessToken = body.access_token;
-    return accessToken;
+    // Без предела зависший запрос держал бы блокировку для всех вкладок.
+    const response = await fetch('/api/auth/refresh', { method: 'POST', credentials: 'include', signal: AbortSignal.timeout(15_000) });
+    if (response.status === 401) {
+      accessToken = null;
+      return 'expired';
+    }
+    if (!response.ok) return 'failed';
+    accessToken = (await response.json()).access_token;
+    return 'ok';
   } catch {
-    return null;
+    return 'failed';
   }
 }
 
-export async function api<T>(path: string, options: RequestInit = {}, retry = true): Promise<{ ok: boolean; status: number; body: T | null }> {
+/**
+ * Refresh-токен одноразовый, а cookie общая для вкладок: два обмена сразу сервер примет за кражу.
+ * Вкладки ждут друг друга на блокировке, запросы одной вкладки делят один обмен.
+ * По HTTP вне localhost блокировок в браузере нет, остаётся защита внутри вкладки.
+ */
+export function refreshSession(): Promise<RefreshResult> {
+  const locks = globalThis.navigator?.locks;
+  refreshing ??= (locks ? locks.request('auth-refresh', exchange) : exchange())
+    .finally(() => { refreshing = null; });
+  return refreshing;
+}
+
+function send(path: string, options: RequestInit): Promise<Response> {
   const headers = new Headers(options.headers);
   if (accessToken) headers.set('Authorization', `Bearer ${accessToken}`);
   if (options.body) headers.set('Content-Type', 'application/json');
+  return fetch(path, { ...options, headers, credentials: 'include' });
+}
 
-  let response = await fetch(path, { ...options, headers, credentials: 'include' });
-  if (response.status === 401 && retry) {
-    await refreshSession();
-    const retryHeaders = new Headers(options.headers);
-    if (accessToken) retryHeaders.set('Authorization', `Bearer ${accessToken}`);
-    if (options.body) retryHeaders.set('Content-Type', 'application/json');
-    response = await fetch(path, { ...options, headers: retryHeaders, credentials: 'include' });
+export type ApiResult<T> = { ok: boolean; status: number; body: T | null };
+
+export async function api<T>(path: string, options: RequestInit = {}, retry = true): Promise<ApiResult<T>> {
+  let response: Response;
+  try {
+    const usedToken = accessToken;
+    response = await send(path, options);
+    if (response.status === 401 && retry) {
+      // Пока ответ шёл, токен мог обновить соседний запрос.
+      const renewed = accessToken !== null && accessToken !== usedToken;
+      const result = renewed ? 'ok' : await refreshSession();
+      if (result === 'ok') response = await send(path, options);
+      if (result === 'expired') sessionListener?.expired();
+    }
+  } catch {
+    return { ok: false, status: 0, body: null };
   }
 
   let body: T | null = null;
   try { body = await response.json(); } catch { body = null; }
   if (response.status === 403 && (body as { code?: string } | null)?.code === 'PASSWORD_CHANGE_REQUIRED') {
-    passwordChangeListener?.();
+    sessionListener?.passwordChangeRequired();
   }
   return { ok: response.ok, status: response.status, body };
 }
