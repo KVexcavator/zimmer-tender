@@ -66,6 +66,14 @@ cargo test
 cargo run -- serve
 ```
 
+Integration-тесты backend используют отдельную PostgreSQL-роль с `CREATEDB` и настоящую S3-службу:
+
+```bash
+docker compose up -d db s3
+cd backend
+DATABASE_URL=postgresql://zimmer_test:change_test_password@127.0.0.1:5432/zimmer_tender cargo test health_returns_ok
+```
+
 Frontend:
 
 ```bash

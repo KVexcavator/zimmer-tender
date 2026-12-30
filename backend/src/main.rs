@@ -1,30 +1,7 @@
 #![allow(dead_code)]
 
-mod audit;
-mod auth;
-mod config;
-mod db;
-mod error;
-mod http;
-mod money;
-mod seed;
-mod storage;
-mod suppliers;
-
+use app::{AppState, Config, Storage, db};
 use clap::{Parser, Subcommand};
-use sqlx::PgPool;
-
-use config::Config;
-use storage::Storage;
-
-#[derive(Clone)]
-pub struct AppState {
-    pub pool: PgPool,
-    pub database_url: String,
-    pub storage: Storage,
-    pub jwt_secret: String,
-    pub cookie_secure: bool,
-}
 
 #[derive(Parser)]
 #[command(name = "app", version, about = "Zimmer Tender API")]
@@ -60,7 +37,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Commands::Seed => {
             let config = Config::from_env().map_err(std::io::Error::other)?;
             let pool = db::connect(&config.database_url).await?;
-            seed::run(&pool).await.map_err(std::io::Error::other)?;
+            app::seed::run(&pool).await.map_err(std::io::Error::other)?;
         }
         Commands::Scheduler => {
             tracing::info!("scheduler started");
@@ -110,7 +87,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 jwt_secret: config.jwt_secret,
                 cookie_secure: config.cookie_secure,
             };
-            let app = http::router(state);
+            let app = app::http::router(state);
             let listener = tokio::net::TcpListener::bind("0.0.0.0:3000").await?;
             tracing::info!("API listening on 0.0.0.0:3000");
             axum::serve(listener, app).await?;
