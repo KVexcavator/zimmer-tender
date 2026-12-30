@@ -1,5 +1,6 @@
 use crate::AppState;
 use crate::auth::{ManagerAccess, ManagerOrAdminAccess, SupplierAccess};
+use crate::openapi::ErrorResponse;
 use axum::{
     Json,
     extract::{Path, State},
@@ -9,9 +10,10 @@ use axum::{
 
 use serde::{Deserialize, Serialize};
 use sqlx::Row;
+use utoipa::ToSchema;
 
-#[derive(Serialize)]
-struct SupplierView {
+#[derive(Serialize, ToSchema)]
+pub struct SupplierView {
     id: i64,
     name: Option<String>,
     bin: Option<String>,
@@ -21,7 +23,7 @@ struct SupplierView {
     status: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, ToSchema)]
 pub struct SupplierProfileUpdate {
     name: String,
     bin: String,
@@ -30,10 +32,16 @@ pub struct SupplierProfileUpdate {
     contact_person: Option<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, ToSchema)]
 pub struct SupplierDecision {
     status: String,
     reason: String,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct SupplierStatusResponse {
+    ok: bool,
+    status: String,
 }
 
 fn row_view(row: &sqlx::postgres::PgRow) -> Result<SupplierView, sqlx::Error> {
@@ -72,6 +80,19 @@ fn supplier_not_found() -> Response {
         .into_response()
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/supplier/profile",
+    tag = "supplier",
+    summary = "Свой профиль",
+    responses(
+        (status = 200, description = "Профиль", body = SupplierView),
+        (status = 401, description = "Нет действующего токена", body = ErrorResponse),
+        (status = 403, description = "Роль не разрешена или нужно сменить пароль", body = ErrorResponse),
+        (status = 404, description = "Не найдено", body = ErrorResponse),
+        (status = 500, description = "Ошибка сервера, изменения не сохранены", body = ErrorResponse)
+    )
+)]
 pub async fn profile(State(state): State<AppState>, access: SupplierAccess) -> Response {
     let user = access.0;
     let row = sqlx::query(
@@ -102,6 +123,22 @@ pub async fn profile(State(state): State<AppState>, access: SupplierAccess) -> R
     }
 }
 
+#[utoipa::path(
+    put,
+    path = "/api/supplier/profile",
+    tag = "supplier",
+    summary = "Правка своего профиля",
+    request_body = SupplierProfileUpdate,
+    responses(
+        (status = 200, description = "Профиль сохранён", body = SupplierStatusResponse),
+        (status = 400, description = "Ошибка в данных", body = ErrorResponse),
+        (status = 401, description = "Нет действующего токена", body = ErrorResponse),
+        (status = 403, description = "Роль не разрешена или нужно сменить пароль", body = ErrorResponse),
+        (status = 404, description = "Не найдено", body = ErrorResponse),
+        (status = 409, description = "БИН занят или поставщик заблокирован", body = ErrorResponse),
+        (status = 500, description = "Ошибка сервера, изменения не сохранены", body = ErrorResponse)
+    )
+)]
 pub async fn update_profile(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -202,11 +239,26 @@ pub async fn update_profile(
     }
     (
         StatusCode::OK,
-        Json(serde_json::json!({"ok":true,"status":status})),
+        Json(SupplierStatusResponse {
+            ok: true,
+            status: status.to_string(),
+        }),
     )
         .into_response()
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/suppliers",
+    tag = "suppliers",
+    summary = "Список поставщиков",
+    responses(
+        (status = 200, description = "Поставщики", body = [SupplierView]),
+        (status = 401, description = "Нет действующего токена", body = ErrorResponse),
+        (status = 403, description = "Роль не разрешена или нужно сменить пароль", body = ErrorResponse),
+        (status = 500, description = "Ошибка сервера, изменения не сохранены", body = ErrorResponse)
+    )
+)]
 pub async fn list_suppliers(
     State(state): State<AppState>,
     _access: ManagerOrAdminAccess,
@@ -229,6 +281,20 @@ pub async fn list_suppliers(
     }
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/suppliers/{id}",
+    tag = "suppliers",
+    summary = "Карточка поставщика",
+    params(("id" = i64, Path, description = "Поставщик")),
+    responses(
+        (status = 200, description = "Поставщик", body = SupplierView),
+        (status = 401, description = "Нет действующего токена", body = ErrorResponse),
+        (status = 403, description = "Роль не разрешена или нужно сменить пароль", body = ErrorResponse),
+        (status = 404, description = "Не найдено", body = ErrorResponse),
+        (status = 500, description = "Ошибка сервера, изменения не сохранены", body = ErrorResponse)
+    )
+)]
 pub async fn supplier_detail(
     State(state): State<AppState>,
     _access: ManagerOrAdminAccess,
@@ -262,6 +328,23 @@ pub async fn supplier_detail(
     }
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/suppliers/{id}/decision",
+    tag = "suppliers",
+    summary = "Решение менеджера",
+    params(("id" = i64, Path, description = "Поставщик")),
+    request_body = SupplierDecision,
+    responses(
+        (status = 200, description = "Статус изменён", body = SupplierStatusResponse),
+        (status = 400, description = "Ошибка в данных", body = ErrorResponse),
+        (status = 401, description = "Нет действующего токена", body = ErrorResponse),
+        (status = 403, description = "Роль не разрешена или нужно сменить пароль", body = ErrorResponse),
+        (status = 404, description = "Не найдено", body = ErrorResponse),
+        (status = 409, description = "Недопустимый переход статуса", body = ErrorResponse),
+        (status = 500, description = "Ошибка сервера, изменения не сохранены", body = ErrorResponse)
+    )
+)]
 pub async fn decide(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -338,7 +421,10 @@ pub async fn decide(
     }
     (
         StatusCode::OK,
-        Json(serde_json::json!({"ok":true,"status":body.status})),
+        Json(SupplierStatusResponse {
+            ok: true,
+            status: body.status,
+        }),
     )
         .into_response()
 }

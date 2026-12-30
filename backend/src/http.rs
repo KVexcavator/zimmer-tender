@@ -5,6 +5,7 @@ use axum::{
     routing::{get, patch, post},
 };
 use serde::Serialize;
+use utoipa::{OpenApi, ToSchema};
 
 use crate::{AppState, storage::Storage};
 
@@ -14,14 +15,25 @@ pub struct HealthState {
     pub storage: Storage,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, ToSchema)]
 pub struct HealthResponse {
     pub api: &'static str,
     pub db: &'static str,
     pub s3: &'static str,
 }
 
-async fn health(State(state): State<AppState>) -> (StatusCode, Json<HealthResponse>) {
+#[utoipa::path(
+    get,
+    path = "/api/health",
+    tag = "system",
+    summary = "Состояние системы",
+    responses(
+        (status = 200, description = "Всё работает", body = HealthResponse),
+        (status = 503, description = "База или S3 недоступны", body = HealthResponse)
+    ),
+    security(())
+)]
+pub async fn health(State(state): State<AppState>) -> (StatusCode, Json<HealthResponse>) {
     let db_ok = sqlx::query("SELECT 1").execute(&state.pool).await.is_ok();
     let s3_ok = state
         .storage
@@ -53,9 +65,14 @@ async fn health(State(state): State<AppState>) -> (StatusCode, Json<HealthRespon
     }
 }
 
+async fn openapi() -> Json<utoipa::openapi::OpenApi> {
+    Json(crate::openapi::ApiDoc::openapi())
+}
+
 pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/api/health", get(health))
+        .route("/api/openapi.json", get(openapi))
         .route("/api/auth/register", post(crate::auth::register))
         .route("/api/auth/login", post(crate::auth::login))
         .route("/api/auth/logout", post(crate::auth::logout))

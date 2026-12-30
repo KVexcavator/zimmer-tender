@@ -17,6 +17,8 @@ enum Commands {
     Scheduler,
     Seed,
     Healthcheck,
+    /// Печатает схему API для docs/openapi.json
+    Openapi,
 }
 
 #[tokio::main]
@@ -39,6 +41,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let pool = db::connect(&config.database_url).await?;
             app::seed::run(&pool).await.map_err(std::io::Error::other)?;
         }
+        Commands::Openapi => print!("{}", app::openapi::schema_json()?),
         Commands::Scheduler => {
             tracing::info!("scheduler started");
             loop {

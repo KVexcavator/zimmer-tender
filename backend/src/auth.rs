@@ -9,9 +9,11 @@ use jsonwebtoken::{DecodingKey, EncodingKey, Header, Validation, decode, encode}
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::Row;
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::AppState;
+use crate::openapi::ErrorResponse;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Claims {
@@ -42,23 +44,57 @@ pub struct ManagerOrAdminAccess(pub AuthenticatedUser);
 #[derive(Clone, Debug)]
 pub struct AdminAccess(pub AuthenticatedUser);
 
-#[derive(Deserialize)]
+#[derive(Deserialize, ToSchema)]
 pub struct Credentials {
     pub email: String,
     pub password: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, ToSchema)]
 pub struct RegisterRequest {
     pub email: String,
     pub password: String,
     pub full_name: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, ToSchema)]
 pub struct PasswordRequest {
     pub current_password: String,
     pub password: String,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct RegisterResponse {
+    pub id: i64,
+    /// Всегда `incomplete`: компанию и БИН поставщик указывает в профиле.
+    pub status: String,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct LoginResponse {
+    pub access_token: String,
+    pub must_change_password: bool,
+    pub role: String,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct RefreshResponse {
+    pub access_token: String,
+    pub role: String,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct MeResponse {
+    pub id: i64,
+    pub email: String,
+    pub full_name: String,
+    pub role: String,
+    pub must_change_password: bool,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct OkResponse {
+    pub ok: bool,
 }
 
 fn now_secs() -> usize {
@@ -124,6 +160,20 @@ async fn audit(
     .map(|_| ())
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/auth/register",
+    tag = "auth",
+    summary = "Регистрация поставщика",
+    request_body = RegisterRequest,
+    responses(
+        (status = 201, description = "Создан профиль incomplete", body = RegisterResponse),
+        (status = 400, description = "Ошибка в данных", body = ErrorResponse),
+        (status = 409, description = "Email уже занят", body = ErrorResponse),
+        (status = 500, description = "Ошибка сервера, изменения не сохранены", body = ErrorResponse)
+    ),
+    security(())
+)]
 pub async fn register(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -202,11 +252,28 @@ pub async fn register(
     tx.commit().await.map_err(|_| database_error())?;
     Ok((
         StatusCode::CREATED,
-        Json(serde_json::json!({"id":user_id,"status":"incomplete"})),
+        Json(RegisterResponse {
+            id: user_id,
+            status: "incomplete".to_string(),
+        }),
     )
         .into_response())
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/auth/login",
+    tag = "auth",
+    summary = "Вход",
+    request_body = Credentials,
+    responses(
+        (status = 200, description = "Вход выполнен", body = LoginResponse, headers(("set-cookie" = String, description = "HttpOnly refresh-cookie"))),
+        (status = 401, description = "Неверный email или пароль", body = ErrorResponse),
+        (status = 429, description = "Слишком много неудачных попыток", body = ErrorResponse),
+        (status = 500, description = "Ошибка сервера, изменения не сохранены", body = ErrorResponse)
+    ),
+    security(())
+)]
 pub async fn login(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -298,7 +365,15 @@ pub async fn login(
         return database_error().into_response();
     }
     let must_change: bool = row.try_get("must_change_password").unwrap_or(false);
-    let mut response = (StatusCode::OK, Json(serde_json::json!({"access_token":access,"must_change_password":must_change,"role":role}))).into_response();
+    let mut response = (
+        StatusCode::OK,
+        Json(LoginResponse {
+            access_token: access,
+            must_change_password: must_change,
+            role,
+        }),
+    )
+        .into_response();
     response.headers_mut().append(
         SET_COOKIE,
         refresh_cookie(&state, &refresh).parse().unwrap(),
@@ -306,20 +381,45 @@ pub async fn login(
     response
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/auth/me",
+    tag = "auth",
+    summary = "Текущий пользователь",
+    responses(
+        (status = 200, description = "Пользователь", body = MeResponse),
+        (status = 401, description = "Нет действующего токена", body = ErrorResponse),
+        (status = 500, description = "Ошибка сервера, изменения не сохранены", body = ErrorResponse)
+    )
+)]
 pub async fn me(State(_state): State<AppState>, user: AuthenticatedUser) -> Response {
     (
         StatusCode::OK,
-        Json(serde_json::json!({
-            "id": user.id,
-            "email": user.email,
-            "full_name": user.full_name,
-            "role": user.role,
-            "must_change_password": user.must_change_password
-        })),
+        Json(MeResponse {
+            id: user.id,
+            email: user.email,
+            full_name: user.full_name,
+            role: user.role,
+            must_change_password: user.must_change_password,
+        }),
     )
         .into_response()
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/auth/password",
+    tag = "auth",
+    summary = "Смена своего пароля",
+    request_body = PasswordRequest,
+    responses(
+        (status = 200, description = "Пароль изменён, остальные сессии отозваны", body = OkResponse),
+        (status = 400, description = "Ошибка в данных", body = ErrorResponse),
+        (status = 401, description = "Нет действующего токена", body = ErrorResponse),
+        (status = 429, description = "Слишком много неудачных попыток", body = ErrorResponse),
+        (status = 500, description = "Ошибка сервера, изменения не сохранены", body = ErrorResponse)
+    )
+)]
 pub async fn password(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -423,7 +523,7 @@ pub async fn password(
     {
         return db_error();
     }
-    (StatusCode::OK, Json(serde_json::json!({"ok":true}))).into_response()
+    (StatusCode::OK, Json(OkResponse { ok: true })).into_response()
 }
 
 fn refresh_token_from_cookie(headers: &HeaderMap) -> Option<&str> {
@@ -435,6 +535,18 @@ fn refresh_token_from_cookie(headers: &HeaderMap) -> Option<&str> {
         .find_map(|part| part.trim().strip_prefix("refresh_token="))
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/auth/refresh",
+    tag = "auth",
+    summary = "Обмен refresh-токена",
+    responses(
+        (status = 200, description = "Новая пара токенов", body = RefreshResponse, headers(("set-cookie" = String, description = "HttpOnly refresh-cookie"))),
+        (status = 401, description = "Токен недействителен", body = ErrorResponse),
+        (status = 500, description = "Ошибка сервера, изменения не сохранены", body = ErrorResponse)
+    ),
+    security(("refresh_cookie" = []))
+)]
 pub async fn refresh(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let Some(token) = refresh_token_from_cookie(&headers) else {
         return (
@@ -603,7 +715,10 @@ pub async fn refresh(State(state): State<AppState>, headers: HeaderMap) -> Respo
 
     let mut response = (
         StatusCode::OK,
-        Json(serde_json::json!({"access_token":access,"role":role})),
+        Json(RefreshResponse {
+            access_token: access,
+            role,
+        }),
     )
         .into_response();
     response.headers_mut().append(
@@ -613,6 +728,17 @@ pub async fn refresh(State(state): State<AppState>, headers: HeaderMap) -> Respo
     response
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/auth/logout",
+    tag = "auth",
+    summary = "Выход из всех сессий",
+    responses(
+        (status = 200, description = "Сессии отозваны", body = OkResponse),
+        (status = 401, description = "Нет действующего токена", body = ErrorResponse),
+        (status = 500, description = "Ошибка сервера, изменения не сохранены", body = ErrorResponse)
+    )
+)]
 pub async fn logout(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -641,7 +767,7 @@ pub async fn logout(
     {
         return database_error().into_response();
     }
-    let mut response = (StatusCode::OK, Json(serde_json::json!({"ok":true}))).into_response();
+    let mut response = (StatusCode::OK, Json(OkResponse { ok: true })).into_response();
     response.headers_mut().append(
         SET_COOKIE,
         "refresh_token=; HttpOnly; SameSite=Strict; Path=/api/auth; Max-Age=0"

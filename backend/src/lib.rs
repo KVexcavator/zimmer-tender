@@ -7,6 +7,7 @@ pub mod db;
 mod error;
 pub mod http;
 mod money;
+pub mod openapi;
 pub mod seed;
 pub mod storage;
 mod suppliers;

@@ -193,6 +193,24 @@ async fn role_matrix_public_routes(pool: PgPool) {
         .unwrap();
     assert_eq!(health.status(), StatusCode::OK);
 
+    let schema = router(state.clone())
+        .oneshot(
+            Request::builder()
+                .uri("/api/openapi.json")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(schema.status(), StatusCode::OK);
+    let served = axum::body::to_bytes(schema.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let served: serde_json::Value = serde_json::from_slice(&served).unwrap();
+    let committed: serde_json::Value =
+        serde_json::from_str(include_str!("../../../docs/openapi.json")).unwrap();
+    assert_eq!(served, committed);
+
     let protected = router(state)
         .oneshot(
             Request::builder()

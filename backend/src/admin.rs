@@ -1,5 +1,6 @@
 use crate::AppState;
 use crate::auth::AdminAccess;
+use crate::openapi::ErrorResponse;
 use axum::{
     Json,
     extract::{Path, State},
@@ -8,14 +9,15 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use sqlx::Row;
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 // `supplier` появляется только через регистрацию вместе с профилем поставщика.
 const ASSIGNABLE_ROLES: [&str; 4] = ["admin", "manager", "expert", "approver"];
 const ROLE_MESSAGE: &str = "role must be one of: admin, manager, expert, approver";
 
-#[derive(Serialize)]
-struct UserView {
+#[derive(Serialize, ToSchema)]
+pub struct UserView {
     id: i64,
     email: String,
     full_name: String,
@@ -25,7 +27,7 @@ struct UserView {
     created_at: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, ToSchema)]
 pub struct CreateUserRequest {
     email: String,
     password: String,
@@ -33,12 +35,18 @@ pub struct CreateUserRequest {
     role: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, ToSchema)]
 pub struct UpdateUserRequest {
     email: Option<String>,
     full_name: Option<String>,
     role: Option<String>,
     is_active: Option<bool>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct TemporaryPasswordResponse {
+    /// Показывается один раз, в базе хранится только хеш.
+    temporary_password: String,
 }
 
 fn row_to_user(row: &sqlx::postgres::PgRow) -> Result<UserView, sqlx::Error> {
@@ -99,6 +107,18 @@ async fn revoke_refresh_tokens(
     .map(|_| ())
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/admin/users",
+    tag = "admin",
+    summary = "Список пользователей",
+    responses(
+        (status = 200, description = "Пользователи", body = [UserView]),
+        (status = 401, description = "Нет действующего токена", body = ErrorResponse),
+        (status = 403, description = "Роль не разрешена или нужно сменить пароль", body = ErrorResponse),
+        (status = 500, description = "Ошибка сервера, изменения не сохранены", body = ErrorResponse)
+    )
+)]
 pub async fn list_users(State(state): State<AppState>, _access: AdminAccess) -> Response {
     let rows = sqlx::query(
         "SELECT id,email,full_name,role,is_active,must_change_password,created_at FROM users ORDER BY id",
@@ -114,6 +134,21 @@ pub async fn list_users(State(state): State<AppState>, _access: AdminAccess) -> 
     }
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/admin/users",
+    tag = "admin",
+    summary = "Создание сотрудника",
+    request_body = CreateUserRequest,
+    responses(
+        (status = 201, description = "Создан, при первом входе сменит пароль", body = UserView),
+        (status = 400, description = "Ошибка в данных", body = ErrorResponse),
+        (status = 401, description = "Нет действующего токена", body = ErrorResponse),
+        (status = 403, description = "Роль не разрешена или нужно сменить пароль", body = ErrorResponse),
+        (status = 409, description = "Email уже занят", body = ErrorResponse),
+        (status = 500, description = "Ошибка сервера, изменения не сохранены", body = ErrorResponse)
+    )
+)]
 pub async fn create_user(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -196,6 +231,23 @@ pub async fn create_user(
     (StatusCode::CREATED, Json(user)).into_response()
 }
 
+#[utoipa::path(
+    patch,
+    path = "/api/admin/users/{id}",
+    tag = "admin",
+    summary = "Изменение пользователя",
+    params(("id" = i64, Path, description = "Пользователь")),
+    request_body = UpdateUserRequest,
+    responses(
+        (status = 200, description = "Пользователь изменён", body = UserView),
+        (status = 400, description = "Ошибка в данных", body = ErrorResponse),
+        (status = 401, description = "Нет действующего токена", body = ErrorResponse),
+        (status = 403, description = "Роль не разрешена или нужно сменить пароль", body = ErrorResponse),
+        (status = 404, description = "Не найдено", body = ErrorResponse),
+        (status = 409, description = "Email занят, правка себя или роли supplier", body = ErrorResponse),
+        (status = 500, description = "Ошибка сервера, изменения не сохранены", body = ErrorResponse)
+    )
+)]
 pub async fn update_user(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -314,6 +366,21 @@ pub async fn update_user(
     (StatusCode::OK, Json(user)).into_response()
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/admin/users/{id}/reset-password",
+    tag = "admin",
+    summary = "Сброс пароля",
+    params(("id" = i64, Path, description = "Пользователь")),
+    responses(
+        (status = 200, description = "Временный пароль", body = TemporaryPasswordResponse),
+        (status = 401, description = "Нет действующего токена", body = ErrorResponse),
+        (status = 403, description = "Роль не разрешена или нужно сменить пароль", body = ErrorResponse),
+        (status = 404, description = "Не найдено", body = ErrorResponse),
+        (status = 409, description = "Свой пароль так сбросить нельзя", body = ErrorResponse),
+        (status = 500, description = "Ошибка сервера, изменения не сохранены", body = ErrorResponse)
+    )
+)]
 pub async fn reset_password(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -380,7 +447,7 @@ pub async fn reset_password(
     (
         StatusCode::OK,
         [(header::CACHE_CONTROL, "no-store")],
-        Json(serde_json::json!({"temporary_password": temporary_password})),
+        Json(TemporaryPasswordResponse { temporary_password }),
     )
         .into_response()
 }
