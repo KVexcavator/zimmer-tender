@@ -1,5 +1,5 @@
 use crate::AppState;
-use crate::auth::AuthenticatedUser;
+use crate::auth::{ManagerAccess, ManagerOrAdminAccess, SupplierAccess};
 use axum::{
     Json,
     extract::{Path, State},
@@ -36,14 +36,6 @@ pub struct SupplierDecision {
     reason: String,
 }
 
-fn forbidden() -> Response {
-    (
-        StatusCode::FORBIDDEN,
-        Json(serde_json::json!({"code":"FORBIDDEN","message":"роль не разрешена"})),
-    )
-        .into_response()
-}
-
 fn row_view(row: &sqlx::postgres::PgRow) -> Result<SupplierView, sqlx::Error> {
     Ok(SupplierView {
         id: row.try_get("id")?,
@@ -56,10 +48,8 @@ fn row_view(row: &sqlx::postgres::PgRow) -> Result<SupplierView, sqlx::Error> {
     })
 }
 
-pub async fn profile(State(state): State<AppState>, user: AuthenticatedUser) -> Response {
-    if user.role != "supplier" {
-        return forbidden();
-    }
+pub async fn profile(State(state): State<AppState>, access: SupplierAccess) -> Response {
+    let user = access.0;
     let row = sqlx::query(
         "SELECT id,name,bin,address,phone,contact_person,status FROM suppliers WHERE user_id=$1",
     )
@@ -91,12 +81,10 @@ pub async fn profile(State(state): State<AppState>, user: AuthenticatedUser) -> 
 pub async fn update_profile(
     State(state): State<AppState>,
     headers: HeaderMap,
-    user: AuthenticatedUser,
+    access: SupplierAccess,
     Json(body): Json<SupplierProfileUpdate>,
 ) -> Response {
-    if user.role != "supplier" {
-        return forbidden();
-    }
+    let user = access.0;
     if body.bin.len() != 12 || !body.bin.chars().all(|c| c.is_ascii_digit()) {
         return (StatusCode::BAD_REQUEST,Json(serde_json::json!({"code":"VALIDATION_ERROR","message":"BIN must contain 12 digits"}))).into_response();
     }
@@ -154,10 +142,10 @@ pub async fn update_profile(
         .into_response()
 }
 
-pub async fn list_suppliers(State(state): State<AppState>, user: AuthenticatedUser) -> Response {
-    if !matches!(user.role.as_str(), "manager" | "admin") {
-        return forbidden();
-    }
+pub async fn list_suppliers(
+    State(state): State<AppState>,
+    _access: ManagerOrAdminAccess,
+) -> Response {
     let rows = sqlx::query(
         "SELECT id,name,bin,address,phone,contact_person,status FROM suppliers ORDER BY id",
     )
@@ -183,12 +171,9 @@ pub async fn list_suppliers(State(state): State<AppState>, user: AuthenticatedUs
 
 pub async fn supplier_detail(
     State(state): State<AppState>,
-    user: AuthenticatedUser,
+    _access: ManagerOrAdminAccess,
     Path(id): Path<i64>,
 ) -> Response {
-    if !matches!(user.role.as_str(), "manager" | "admin") {
-        return forbidden();
-    }
     let row = sqlx::query(
         "SELECT id,name,bin,address,phone,contact_person,status FROM suppliers WHERE id=$1",
     )
@@ -220,13 +205,11 @@ pub async fn supplier_detail(
 pub async fn decide(
     State(state): State<AppState>,
     headers: HeaderMap,
-    user: AuthenticatedUser,
+    access: ManagerAccess,
     Path(id): Path<i64>,
     Json(body): Json<SupplierDecision>,
 ) -> Response {
-    if user.role != "manager" {
-        return forbidden();
-    }
+    let user = access.0;
     if body.reason.trim().is_empty() {
         return (
             StatusCode::BAD_REQUEST,

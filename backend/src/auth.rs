@@ -30,6 +30,18 @@ pub struct AuthenticatedUser {
     pub must_change_password: bool,
 }
 
+#[derive(Clone, Debug)]
+pub struct SupplierAccess(pub AuthenticatedUser);
+
+#[derive(Clone, Debug)]
+pub struct ManagerAccess(pub AuthenticatedUser);
+
+#[derive(Clone, Debug)]
+pub struct ManagerOrAdminAccess(pub AuthenticatedUser);
+
+#[derive(Clone, Debug)]
+pub struct AdminAccess(pub AuthenticatedUser);
+
 #[derive(Deserialize)]
 pub struct Credentials {
     pub email: String,
@@ -578,6 +590,87 @@ impl FromRequestParts<AppState> for AuthenticatedUser {
         }
 
         Ok(user)
+    }
+}
+
+async fn access_denied(state: &AppState, parts: &Parts, user: &AuthenticatedUser) -> Response {
+    if let Ok(mut conn) = state.pool.acquire().await {
+        let ip = parts.headers.get("x-real-ip").and_then(|v| v.to_str().ok());
+        let _ = crate::audit::record(
+            &mut conn,
+            Some(user.id),
+            "access.denied",
+            "http",
+            Some(parts.uri.path()),
+            ip,
+            serde_json::json!({"required_role": "role group", "actual_role": user.role}),
+        )
+        .await;
+    }
+    (
+        StatusCode::FORBIDDEN,
+        Json(serde_json::json!({"code":"FORBIDDEN","message":"роль не разрешена"})),
+    )
+        .into_response()
+}
+
+impl FromRequestParts<AppState> for SupplierAccess {
+    type Rejection = Response;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let user = AuthenticatedUser::from_request_parts(parts, state).await?;
+        if user.role != "supplier" {
+            return Err(access_denied(state, parts, &user).await);
+        }
+        Ok(Self(user))
+    }
+}
+
+impl FromRequestParts<AppState> for ManagerAccess {
+    type Rejection = Response;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let user = AuthenticatedUser::from_request_parts(parts, state).await?;
+        if user.role != "manager" {
+            return Err(access_denied(state, parts, &user).await);
+        }
+        Ok(Self(user))
+    }
+}
+
+impl FromRequestParts<AppState> for ManagerOrAdminAccess {
+    type Rejection = Response;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let user = AuthenticatedUser::from_request_parts(parts, state).await?;
+        if !matches!(user.role.as_str(), "manager" | "admin") {
+            return Err(access_denied(state, parts, &user).await);
+        }
+        Ok(Self(user))
+    }
+}
+
+impl FromRequestParts<AppState> for AdminAccess {
+    type Rejection = Response;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let user = AuthenticatedUser::from_request_parts(parts, state).await?;
+        if user.role != "admin" {
+            return Err(access_denied(state, parts, &user).await);
+        }
+        Ok(Self(user))
     }
 }
 
