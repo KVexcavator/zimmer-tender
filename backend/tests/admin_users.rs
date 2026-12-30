@@ -97,6 +97,7 @@ async fn admin_users_create_list_and_update(pool: PgPool) {
     assert_eq!(created["email"], "expert.one@example.kz");
     assert_eq!(created["role"], "expert");
     assert_eq!(created["is_active"], true);
+    assert_eq!(created["must_change_password"], true);
 
     let audit_actor: Option<i64> = sqlx::query_scalar(
         "SELECT actor_id FROM audit_log WHERE action='user.create' AND object_id=$1",

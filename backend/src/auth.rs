@@ -356,7 +356,13 @@ pub async fn password(
         )
             .into_response();
     }
-    tx.commit().await.ok();
+    if tx.commit().await.is_err() {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({"code":"DATABASE_ERROR","message":"database error"})),
+        )
+            .into_response();
+    }
     audit(
         &state,
         Some(user.id),

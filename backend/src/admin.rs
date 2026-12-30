@@ -3,11 +3,12 @@ use crate::auth::AdminAccess;
 use axum::{
     Json,
     extract::{Path, State},
-    http::{HeaderMap, StatusCode},
+    http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
 use serde::{Deserialize, Serialize};
 use sqlx::Row;
+use uuid::Uuid;
 
 // `supplier` появляется только через регистрацию вместе с профилем поставщика.
 const ASSIGNABLE_ROLES: [&str; 4] = ["admin", "manager", "expert", "approver"];
@@ -77,6 +78,27 @@ fn conflict_error(message: &str) -> Response {
         .into_response()
 }
 
+fn not_found() -> Response {
+    (
+        StatusCode::NOT_FOUND,
+        Json(serde_json::json!({"code":"NOT_FOUND","message":"user not found"})),
+    )
+        .into_response()
+}
+
+async fn revoke_refresh_tokens(
+    conn: &mut sqlx::PgConnection,
+    user_id: i64,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE refresh_tokens SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL",
+    )
+    .bind(user_id)
+    .execute(conn)
+    .await
+    .map(|_| ())
+}
+
 pub async fn list_users(State(state): State<AppState>, _access: AdminAccess) -> Response {
     let rows = sqlx::query(
         "SELECT id,email,full_name,role,is_active,must_change_password,created_at FROM users ORDER BY id",
@@ -129,7 +151,7 @@ pub async fn create_user(
 
     let result = sqlx::query(
         "INSERT INTO users (email,password_hash,full_name,role,is_active,must_change_password) \
-         VALUES ($1,$2,$3,$4,true,false) \
+         VALUES ($1,$2,$3,$4,true,true) \
          RETURNING id,email,full_name,role,is_active,must_change_password,created_at",
     )
     .bind(&email)
@@ -229,11 +251,7 @@ pub async fn update_user(
             Err(_) => return db_error("database error"),
         },
         Ok(None) => {
-            return (
-                StatusCode::NOT_FOUND,
-                Json(serde_json::json!({"code":"NOT_FOUND","message":"user not found"})),
-            )
-                .into_response();
+            return not_found();
         }
         Err(_) => return db_error("database error"),
     };
@@ -265,15 +283,7 @@ pub async fn update_user(
         Err(_) => return db_error("database error"),
     };
 
-    if !user.is_active
-        && sqlx::query(
-            "UPDATE refresh_tokens SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL",
-        )
-        .bind(id)
-        .execute(&mut *tx)
-        .await
-        .is_err()
-    {
+    if !user.is_active && revoke_refresh_tokens(&mut tx, id).await.is_err() {
         return db_error("database error");
     }
 
@@ -302,4 +312,75 @@ pub async fn update_user(
     }
 
     (StatusCode::OK, Json(user)).into_response()
+}
+
+pub async fn reset_password(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    access: AdminAccess,
+    Path(id): Path<i64>,
+) -> Response {
+    let admin = access.0;
+    if admin.id == id {
+        return conflict_error("use password change for your own account");
+    }
+
+    let temporary_password = Uuid::new_v4().simple().to_string();
+    let hash = match crate::auth::hash_password(&temporary_password) {
+        Ok(v) => v,
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"code":"INTERNAL_ERROR","message":"password hashing failed"})),
+            )
+                .into_response();
+        }
+    };
+
+    let mut tx = match state.pool.begin().await {
+        Ok(v) => v,
+        Err(_) => return db_error("database unavailable"),
+    };
+
+    let updated =
+        sqlx::query("UPDATE users SET password_hash=$1, must_change_password=true WHERE id=$2")
+            .bind(&hash)
+            .bind(id)
+            .execute(&mut *tx)
+            .await;
+    match updated {
+        Ok(result) if result.rows_affected() == 0 => return not_found(),
+        Ok(_) => {}
+        Err(_) => return db_error("database error"),
+    }
+
+    if revoke_refresh_tokens(&mut tx, id).await.is_err() {
+        return db_error("database error");
+    }
+
+    if crate::audit::record(
+        &mut tx,
+        Some(admin.id),
+        "auth.password_reset",
+        "user",
+        Some(&id.to_string()),
+        crate::auth::ip(&headers).as_deref(),
+        serde_json::json!({}),
+    )
+    .await
+    .is_err()
+    {
+        return db_error("database error");
+    }
+
+    if tx.commit().await.is_err() {
+        return db_error("database error");
+    }
+
+    (
+        StatusCode::OK,
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(serde_json::json!({"temporary_password": temporary_password})),
+    )
+        .into_response()
 }

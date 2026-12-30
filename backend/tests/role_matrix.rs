@@ -72,6 +72,7 @@ async fn role_matrix_no_token_is_unauthorized(pool: PgPool) {
         ("GET", "/api/admin/users"),
         ("POST", "/api/admin/users"),
         ("PATCH", "/api/admin/users/1"),
+        ("POST", "/api/admin/users/1/reset-password"),
     ];
 
     for (method, path) in paths {
@@ -217,6 +218,7 @@ async fn role_matrix_admin_users_only_for_admin(pool: PgPool) {
             ("GET", "/api/admin/users"),
             ("POST", "/api/admin/users"),
             ("PATCH", "/api/admin/users/1"),
+            ("POST", "/api/admin/users/1/reset-password"),
         ] {
             let response = router(state.clone())
                 .oneshot(
