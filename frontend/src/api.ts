@@ -7,6 +7,13 @@ export type Me = {
 };
 
 let accessToken: string | null = null;
+let passwordChangeListener: (() => void) | null = null;
+
+/** Сообщает, что сервер требует сменить пароль. Возвращает отписку. */
+export function onPasswordChangeRequired(listener: () => void): () => void {
+  passwordChangeListener = listener;
+  return () => { if (passwordChangeListener === listener) passwordChangeListener = null; };
+}
 
 export function setAccessToken(token: string | null) {
   accessToken = token;
@@ -40,5 +47,12 @@ export async function api<T>(path: string, options: RequestInit = {}, retry = tr
 
   let body: T | null = null;
   try { body = await response.json(); } catch { body = null; }
+  if (response.status === 403 && (body as { code?: string } | null)?.code === 'PASSWORD_CHANGE_REQUIRED') {
+    passwordChangeListener?.();
+  }
   return { ok: response.ok, status: response.status, body };
+}
+
+export function errorMessage(result: { body: unknown }): string {
+  return (result.body as { message?: string } | null)?.message || 'Сервер недоступен, попробуйте ещё раз';
 }

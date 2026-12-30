@@ -1,0 +1,37 @@
+import type { Me } from './api';
+
+export type Role = Me['role'];
+
+export const ROLE_LABELS: Record<Role, string> = {
+  admin: 'Администратор',
+  manager: 'Менеджер закупок',
+  expert: 'Эксперт комиссии',
+  approver: 'Руководитель',
+  supplier: 'Поставщик',
+};
+
+const EVERYONE: Role[] = ['admin', 'manager', 'expert', 'approver', 'supplier'];
+
+/** Единственный список защищённых страниц: из него строятся и меню, и проверка доступа. */
+export const PAGES = [
+  { path: '/', title: 'Главная', roles: EVERYONE, menu: true },
+  { path: '/profile', title: 'Мой профиль', roles: ['supplier'], menu: true },
+  { path: '/suppliers', title: 'Поставщики', roles: ['manager', 'admin'], menu: true },
+  { path: '/users', title: 'Пользователи', roles: ['admin'], menu: true },
+  { path: '/password', title: 'Смена пароля', roles: EVERYONE, menu: false },
+] as const satisfies readonly { path: string; title: string; roles: readonly Role[]; menu: boolean }[];
+
+export type PagePath = (typeof PAGES)[number]['path'];
+export type Access = 'ok' | 'login' | 'password' | 'forbidden';
+
+/** Страница не из списка считается запрещённой. */
+export function access(me: Me | null, path: string): Access {
+  if (!me) return 'login';
+  if (me.must_change_password) return path === '/password' ? 'ok' : 'password';
+  const roles: readonly Role[] = PAGES.find((page) => page.path === path)?.roles ?? [];
+  return roles.includes(me.role) ? 'ok' : 'forbidden';
+}
+
+export function menuFor(me: Me | null) {
+  return PAGES.filter((page) => page.menu && access(me, page.path) === 'ok');
+}

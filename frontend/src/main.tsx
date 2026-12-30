@@ -4,6 +4,7 @@ import { BrowserRouter } from 'react-router-dom';
 import { CssBaseline, ThemeProvider, createTheme } from '@mui/material';
 import './index.css';
 import App from './App.tsx';
+import { SessionProvider } from './session';
 
 const theme = createTheme({
   palette: { primary: { main: '#1976d2' }, background: { default: '#f5f7fb' } },
@@ -15,7 +16,7 @@ createRoot(document.getElementById('root')!).render(
     <BrowserRouter>
       <ThemeProvider theme={theme}>
         <CssBaseline />
-        <App />
+        <SessionProvider><App /></SessionProvider>
       </ThemeProvider>
     </BrowserRouter>
   </StrictMode>,
