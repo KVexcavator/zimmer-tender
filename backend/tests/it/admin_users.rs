@@ -222,10 +222,13 @@ async fn admin_users_cannot_disable_or_demote_self(pool: PgPool) {
     let jwt = token(&state.jwt_secret, admin_id, "admin");
     let uri = format!("/api/admin/users/{admin_id}");
 
-    for body in [json!({"is_active": false}), json!({"role": "manager"})] {
+    for (body, code) in [
+        (json!({"is_active": false}), "CANNOT_DISABLE_SELF"),
+        (json!({"role": "manager"}), "CANNOT_CHANGE_OWN_ROLE"),
+    ] {
         let (status, response) = send(&state, &jwt, "PATCH", &uri, body).await;
         assert_eq!(status, 409);
-        assert_eq!(response["code"], "CONFLICT");
+        assert_eq!(response["code"], code);
     }
     assert_eq!(
         role_and_active(&pool, admin_id).await,

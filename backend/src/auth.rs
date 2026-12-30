@@ -2,18 +2,17 @@ use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier, password_ha
 use axum::{
     Json,
     extract::{FromRequestParts, State},
-    http::{HeaderMap, StatusCode, header::SET_COOKIE, request::Parts},
+    http::{HeaderMap, HeaderValue, StatusCode, header::SET_COOKIE, request::Parts},
     response::{IntoResponse, Response},
 };
 use jsonwebtoken::{DecodingKey, EncodingKey, Header, Validation, decode, encode};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use sqlx::Row;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::AppState;
-use crate::error::{ApiError, ErrorResponse, FieldErrors};
+use crate::error::{ApiError, ErrorCode, ErrorResponse, FieldCode, FieldErrors};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Claims {
@@ -97,32 +96,16 @@ pub struct OkResponse {
     pub ok: bool,
 }
 
-fn now_secs() -> usize {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs() as usize
-}
-
-fn access_token(
-    state: &AppState,
-    user_id: i64,
-    role: &str,
-) -> Result<String, jsonwebtoken::errors::Error> {
-    let now = now_secs();
-    let key = EncodingKey::from_secret(state.jwt_secret.as_bytes()).map_err(|_| {
-        jsonwebtoken::errors::Error::from(jsonwebtoken::errors::ErrorKind::InvalidKeyFormat)
-    })?;
-    encode(
-        &Header::default(),
-        &Claims {
-            sub: user_id,
-            role: role.to_string(),
-            exp: now + 15 * 60,
-            iat: now,
-        },
-        &key,
-    )
+fn access_token(state: &AppState, user_id: i64, role: &str) -> Result<String, ApiError> {
+    let now = jsonwebtoken::get_current_timestamp() as usize;
+    let key = EncodingKey::from_secret(state.jwt_secret.as_bytes())?;
+    let claims = Claims {
+        sub: user_id,
+        role: role.to_string(),
+        exp: now + 15 * 60,
+        iat: now,
+    };
+    Ok(encode(&Header::default(), &claims, &key)?)
 }
 
 pub(crate) fn ip(headers: &HeaderMap) -> Option<String> {
@@ -163,7 +146,8 @@ async fn audit(
         (status = 201, description = "Создан профиль incomplete", body = RegisterResponse),
         (status = 400, description = "Ошибка в данных", body = ErrorResponse),
         (status = 409, description = "Email уже занят", body = ErrorResponse),
-        (status = 500, description = "Ошибка сервера, изменения не сохранены", body = ErrorResponse)
+        (status = 500, description = "Поломка на сервере, изменения не сохранены", body = ErrorResponse),
+        (status = 503, description = "Временно недоступно, изменения не сохранены", body = ErrorResponse)
     ),
     security(())
 )]
@@ -171,55 +155,38 @@ pub async fn register(
     State(state): State<AppState>,
     headers: HeaderMap,
     Json(body): Json<RegisterRequest>,
-) -> Result<Response, ApiError> {
+) -> Result<(StatusCode, Json<RegisterResponse>), ApiError> {
     let mut errors = FieldErrors::default();
     errors.email(&body.email);
-    errors.require(
-        !body.full_name.trim().is_empty(),
-        "full_name",
-        "Укажите имя",
-    );
+    errors.filled("full_name", &body.full_name);
     errors.password(&body.password);
     errors.finish()?;
-    let hash = hash_password(&body.password).map_err(|e| ApiError::validation(&e))?;
+    let hash = hash_password(&body.password).map_err(ApiError::internal)?;
 
-    let mut tx = state.pool.begin().await.map_err(|_| ApiError::database())?;
-    let result = sqlx::query("INSERT INTO users (email,password_hash,full_name,role,is_active,must_change_password) VALUES ($1,$2,$3,'supplier',true,false) RETURNING id")
-        .bind(body.email.trim().to_lowercase()).bind(hash).bind(body.full_name.trim()).fetch_one(&mut *tx).await;
-    let user_id = match result {
-        Ok(row) => row
-            .try_get::<i64, _>("id")
-            .map_err(|_| ApiError::database())?,
-        Err(sqlx::Error::Database(e)) if e.is_unique_violation() => {
-            return Err(ApiError::conflict("Этот email уже занят").on_field("email"));
-        }
-        Err(_) => {
-            return Err(ApiError::database());
-        }
-    };
+    let mut tx = state.pool.begin().await?;
+    let user_id: i64 = sqlx::query_scalar(
+        "INSERT INTO users (email,password_hash,full_name,role,is_active,must_change_password) \
+         VALUES ($1,$2,$3,'supplier',true,false) RETURNING id",
+    )
+    .bind(body.email.trim().to_lowercase())
+    .bind(hash)
+    .bind(body.full_name.trim())
+    .fetch_one(&mut *tx)
+    .await?;
     sqlx::query("INSERT INTO suppliers (user_id,status) VALUES ($1,'incomplete')")
         .bind(user_id)
         .execute(&mut *tx)
-        .await
-        .map_err(|_| ApiError::database())?;
-    audit(
-        &mut tx,
-        Some(user_id),
-        "auth.register",
-        &headers,
-        serde_json::json!({"supplier":"incomplete"}),
-    )
-    .await
-    .map_err(|_| ApiError::database())?;
-    tx.commit().await.map_err(|_| ApiError::database())?;
+        .await?;
+    let details = serde_json::json!({"supplier":"incomplete"});
+    audit(&mut tx, Some(user_id), "auth.register", &headers, details).await?;
+    tx.commit().await?;
     Ok((
         StatusCode::CREATED,
         Json(RegisterResponse {
             id: user_id,
             status: "incomplete".to_string(),
         }),
-    )
-        .into_response())
+    ))
 }
 
 #[utoipa::path(
@@ -232,7 +199,8 @@ pub async fn register(
         (status = 200, description = "Вход выполнен", body = LoginResponse, headers(("set-cookie" = String, description = "HttpOnly refresh-cookie"))),
         (status = 401, description = "Неверный email или пароль", body = ErrorResponse),
         (status = 429, description = "Слишком много неудачных попыток", body = ErrorResponse),
-        (status = 500, description = "Ошибка сервера, изменения не сохранены", body = ErrorResponse)
+        (status = 500, description = "Поломка на сервере, изменения не сохранены", body = ErrorResponse),
+        (status = 503, description = "Временно недоступно, изменения не сохранены", body = ErrorResponse)
     ),
     security(())
 )]
@@ -240,107 +208,42 @@ pub async fn login(
     State(state): State<AppState>,
     headers: HeaderMap,
     Json(body): Json<Credentials>,
-) -> Response {
+) -> Result<Response, ApiError> {
     let email = body.email.trim().to_lowercase();
     let client_ip = ip(&headers).unwrap_or_else(|| "unknown".to_string());
+    check_attempt_limit(&state, &email, &client_ip).await?;
 
-    if matches!(
-        recent_failed_login_count(&state, &email, &client_ip).await,
-        Ok(count) if count >= 5
-    ) {
-        return ApiError::new(
-            StatusCode::TOO_MANY_REQUESTS,
-            "TOO_MANY_ATTEMPTS",
-            "Слишком много неудачных попыток, подождите 15 минут",
-        )
-        .into_response();
-    }
+    let user: Option<(i64, String, String, bool, bool)> = sqlx::query_as(
+        "SELECT id,password_hash,role,is_active,must_change_password \
+         FROM users WHERE lower(email)=lower($1)",
+    )
+    .bind(&email)
+    .fetch_optional(&state.pool)
+    .await?;
+    let user_id = user.as_ref().map(|user| user.0);
+    let valid = match user {
+        Some(user) if user.3 && verify_password(&body.password, &user.1)? => Some(user),
+        _ => None,
+    };
+    let Some((id, _, role, _, must_change_password)) = valid else {
+        record_failed_login(&state, user_id, &email, &client_ip, &headers).await?;
+        return Err(ErrorCode::InvalidCredentials.into());
+    };
 
-    let wrong = ApiError::new(
-        StatusCode::UNAUTHORIZED,
-        "INVALID_CREDENTIALS",
-        "Неверный email или пароль",
-    )
-    .into_response();
-    let row = sqlx::query("SELECT id,password_hash,role,is_active,must_change_password FROM users WHERE lower(email)=lower($1)")
-        .bind(body.email.trim()).fetch_optional(&state.pool).await;
-    let row = match row {
-        Ok(Some(row)) => row,
-        Ok(None) => {
-            return match record_failed_login(&state, None, &email, &client_ip, &headers).await {
-                Ok(()) => wrong,
-                Err(_) => ApiError::database().into_response(),
-            };
-        }
-        Err(_) => return ApiError::database().into_response(),
-    };
-    let id: i64 = row.try_get("id").unwrap_or(0);
-    let hash: String = row.try_get("password_hash").unwrap_or_default();
-    let role: String = row.try_get("role").unwrap_or_default();
-    let active: bool = row.try_get("is_active").unwrap_or(false);
-    if !active || !verify_password(&body.password, &hash) {
-        return match record_failed_login(&state, Some(id), &email, &client_ip, &headers).await {
-            Ok(()) => wrong,
-            Err(_) => ApiError::database().into_response(),
-        };
-    }
+    let access_token = access_token(&state, id, &role)?;
+    let refresh = new_refresh_token();
+    let mut tx = state.pool.begin().await?;
+    insert_refresh_token(&mut tx, id, Uuid::new_v4(), &refresh).await?;
+    let details = serde_json::json!({"role":role});
+    audit(&mut tx, Some(id), "auth.login", &headers, details).await?;
+    tx.commit().await?;
 
-    let access = match access_token(&state, id, &role) {
-        Ok(v) => v,
-        Err(_) => {
-            return ApiError::new(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "CONFIG_ERROR",
-                "Ошибка настройки сервера",
-            )
-            .into_response();
-        }
+    let body = LoginResponse {
+        access_token,
+        must_change_password,
+        role,
     };
-    let refresh = Uuid::new_v4().simple().to_string() + &Uuid::new_v4().simple().to_string();
-    let family = Uuid::new_v4();
-    let hash = refresh_hash(&refresh);
-    let expires = chrono::Utc::now() + chrono::Duration::days(7);
-    let Ok(mut tx) = state.pool.begin().await else {
-        return ApiError::database().into_response();
-    };
-    let inserted = sqlx::query(
-        "INSERT INTO refresh_tokens (user_id,family_id,token_hash,expires_at) VALUES ($1,$2,$3,$4)",
-    )
-    .bind(id)
-    .bind(family)
-    .bind(hash)
-    .bind(expires)
-    .execute(&mut *tx)
-    .await;
-    if inserted.is_err()
-        || audit(
-            &mut tx,
-            Some(id),
-            "auth.login",
-            &headers,
-            serde_json::json!({"role":role}),
-        )
-        .await
-        .is_err()
-        || tx.commit().await.is_err()
-    {
-        return ApiError::database().into_response();
-    }
-    let must_change: bool = row.try_get("must_change_password").unwrap_or(false);
-    let mut response = (
-        StatusCode::OK,
-        Json(LoginResponse {
-            access_token: access,
-            must_change_password: must_change,
-            role,
-        }),
-    )
-        .into_response();
-    response.headers_mut().append(
-        SET_COOKIE,
-        refresh_cookie(&state, &refresh).parse().unwrap(),
-    );
-    response
+    with_refresh_cookie(Json(body), &state, &refresh)
 }
 
 #[utoipa::path(
@@ -351,21 +254,18 @@ pub async fn login(
     responses(
         (status = 200, description = "Пользователь", body = MeResponse),
         (status = 401, description = "Нет действующего токена", body = ErrorResponse),
-        (status = 500, description = "Ошибка сервера, изменения не сохранены", body = ErrorResponse)
+        (status = 500, description = "Поломка на сервере, изменения не сохранены", body = ErrorResponse),
+        (status = 503, description = "Временно недоступно, изменения не сохранены", body = ErrorResponse)
     )
 )]
-pub async fn me(State(_state): State<AppState>, user: AuthenticatedUser) -> Response {
-    (
-        StatusCode::OK,
-        Json(MeResponse {
-            id: user.id,
-            email: user.email,
-            full_name: user.full_name,
-            role: user.role,
-            must_change_password: user.must_change_password,
-        }),
-    )
-        .into_response()
+pub async fn me(user: AuthenticatedUser) -> Json<MeResponse> {
+    Json(MeResponse {
+        id: user.id,
+        email: user.email,
+        full_name: user.full_name,
+        role: user.role,
+        must_change_password: user.must_change_password,
+    })
 }
 
 #[utoipa::path(
@@ -379,7 +279,8 @@ pub async fn me(State(_state): State<AppState>, user: AuthenticatedUser) -> Resp
         (status = 400, description = "Ошибка в данных", body = ErrorResponse),
         (status = 401, description = "Нет действующего токена", body = ErrorResponse),
         (status = 429, description = "Слишком много неудачных попыток", body = ErrorResponse),
-        (status = 500, description = "Ошибка сервера, изменения не сохранены", body = ErrorResponse)
+        (status = 500, description = "Поломка на сервере, изменения не сохранены", body = ErrorResponse),
+        (status = 503, description = "Временно недоступно, изменения не сохранены", body = ErrorResponse)
     )
 )]
 pub async fn password(
@@ -387,80 +288,40 @@ pub async fn password(
     headers: HeaderMap,
     user: AuthenticatedUser,
     Json(body): Json<PasswordRequest>,
-) -> Response {
-    let db_error = || ApiError::database().into_response();
+) -> Result<Json<OkResponse>, ApiError> {
     // Подбор текущего пароля ограничен тем же счётчиком, что и вход.
     let email = user.email.to_lowercase();
     let client_ip = ip(&headers).unwrap_or_else(|| "unknown".to_string());
-    match recent_failed_login_count(&state, &email, &client_ip).await {
-        Ok(count) if count >= 5 => {
-            return ApiError::new(
-                StatusCode::TOO_MANY_REQUESTS,
-                "TOO_MANY_ATTEMPTS",
-                "Слишком много неудачных попыток, подождите 15 минут",
-            )
-            .into_response();
-        }
-        Ok(_) => {}
-        Err(_) => return db_error(),
-    }
+    check_attempt_limit(&state, &email, &client_ip).await?;
 
-    let Ok(mut tx) = state.pool.begin().await else {
-        return db_error();
-    };
+    let mut tx = state.pool.begin().await?;
     let current_hash: String =
-        match sqlx::query_scalar("SELECT password_hash FROM users WHERE id=$1 FOR UPDATE")
+        sqlx::query_scalar("SELECT password_hash FROM users WHERE id=$1 FOR UPDATE")
             .bind(user.id)
             .fetch_one(&mut *tx)
-            .await
-        {
-            Ok(v) => v,
-            Err(_) => return db_error(),
-        };
-    if !verify_password(&body.current_password, &current_hash) {
-        if insert_login_attempt(&mut tx, &email, &client_ip)
-            .await
-            .is_err()
-            || tx.commit().await.is_err()
-        {
-            return db_error();
-        }
-        return ApiError::new(
-            StatusCode::BAD_REQUEST,
-            "INVALID_CURRENT_PASSWORD",
-            "Неверный текущий пароль",
-        )
-        .on_field("current_password")
-        .into_response();
+            .await?;
+    if !verify_password(&body.current_password, &current_hash)? {
+        insert_login_attempt(&mut tx, &email, &client_ip).await?;
+        tx.commit().await?;
+        return Err(ApiError::from(ErrorCode::InvalidCurrentPassword)
+            .on_field("current_password", FieldCode::Wrong));
     }
     let mut errors = FieldErrors::default();
-    errors.require(
-        body.password != body.current_password,
-        "password",
-        "Новый пароль должен отличаться от текущего",
-    );
+    let changed = body.password != body.current_password;
+    errors.require(changed, "password", FieldCode::SameAsCurrent);
     errors.password(&body.password);
-    if let Err(error) = errors.finish() {
-        return error.into_response();
-    }
-    let hash = match hash_password(&body.password) {
-        Ok(v) => v,
-        Err(e) => return ApiError::validation(&e).into_response(),
-    };
+    errors.finish()?;
+    let hash = hash_password(&body.password).map_err(ApiError::internal)?;
 
-    if sqlx::query("UPDATE users SET password_hash=$1,must_change_password=false WHERE id=$2")
+    sqlx::query("UPDATE users SET password_hash=$1,must_change_password=false WHERE id=$2")
         .bind(hash)
         .bind(user.id)
         .execute(&mut *tx)
-        .await
-        .is_err()
-    {
-        return db_error();
-    }
+        .await?;
 
     // Остаётся только сессия, из которой меняют пароль. Без её cookie отзываются все.
     let own_session = refresh_token_from_cookie(&headers).map(refresh_hash);
-    if sqlx::query(
+    sqlx::query(
         "UPDATE refresh_tokens SET revoked_at=now() \
          WHERE user_id=$1 AND revoked_at IS NULL AND family_id IS DISTINCT FROM ( \
              SELECT family_id FROM refresh_tokens \
@@ -469,26 +330,19 @@ pub async fn password(
     .bind(user.id)
     .bind(own_session)
     .execute(&mut *tx)
-    .await
-    .is_err()
-    {
-        return db_error();
-    }
+    .await?;
 
-    if audit(
+    let details = serde_json::json!({});
+    audit(
         &mut tx,
         Some(user.id),
         "auth.password_change",
         &headers,
-        serde_json::json!({}),
+        details,
     )
-    .await
-    .is_err()
-        || tx.commit().await.is_err()
-    {
-        return db_error();
-    }
-    (StatusCode::OK, Json(OkResponse { ok: true })).into_response()
+    .await?;
+    tx.commit().await?;
+    Ok(Json(OkResponse { ok: true }))
 }
 
 fn refresh_token_from_cookie(headers: &HeaderMap) -> Option<&str> {
@@ -508,179 +362,83 @@ fn refresh_token_from_cookie(headers: &HeaderMap) -> Option<&str> {
     responses(
         (status = 200, description = "Новая пара токенов", body = RefreshResponse, headers(("set-cookie" = String, description = "HttpOnly refresh-cookie"))),
         (status = 401, description = "Токен недействителен", body = ErrorResponse),
-        (status = 500, description = "Ошибка сервера, изменения не сохранены", body = ErrorResponse)
+        (status = 500, description = "Поломка на сервере, изменения не сохранены", body = ErrorResponse),
+        (status = 503, description = "Временно недоступно, изменения не сохранены", body = ErrorResponse)
     ),
     security(("refresh_cookie" = []))
 )]
-pub async fn refresh(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    let Some(token) = refresh_token_from_cookie(&headers) else {
-        return ApiError::new(
-            StatusCode::UNAUTHORIZED,
-            "UNAUTHORIZED",
-            "Сессия завершена, войдите снова",
-        )
-        .into_response();
-    };
-
+pub async fn refresh(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    let token = refresh_token_from_cookie(&headers).ok_or(ErrorCode::Unauthorized)?;
     let hash = refresh_hash(token);
-    let mut tx = match state.pool.begin().await {
-        Ok(v) => v,
-        Err(_) => return ApiError::database().into_response(),
-    };
+    let client_ip = ip(&headers);
+    let mut tx = state.pool.begin().await?;
 
-    let row = sqlx::query(
-        "UPDATE refresh_tokens rt \
-         SET used_at=now() \
-         WHERE rt.token_hash=$1 \
-           AND rt.used_at IS NULL \
-           AND rt.revoked_at IS NULL \
-           AND rt.expires_at > now() \
-         RETURNING rt.id, rt.user_id, rt.family_id",
+    let exchanged: Option<(i64, Uuid)> = sqlx::query_as(
+        "UPDATE refresh_tokens SET used_at=now() \
+         WHERE token_hash=$1 AND used_at IS NULL AND revoked_at IS NULL AND expires_at > now() \
+         RETURNING user_id,family_id",
     )
     .bind(&hash)
     .fetch_optional(&mut *tx)
-    .await;
-
-    let row = match row {
-        Ok(row) => row,
-        Err(_) => return ApiError::database().into_response(),
-    };
-    let Some(row) = row else {
+    .await?;
+    let Some((user_id, family)) = exchanged else {
         // Повтор: токен уже обменяли. Просроченный или отозванный токен кражей не считается.
-        let reuse: Result<Option<(Uuid, i64)>, _> = sqlx::query_as(
-            "SELECT family_id,user_id FROM refresh_tokens \
+        let reused: Option<(i64, Uuid)> = sqlx::query_as(
+            "SELECT user_id,family_id FROM refresh_tokens \
              WHERE token_hash=$1 AND used_at IS NOT NULL",
         )
         .bind(&hash)
         .fetch_optional(&mut *tx)
-        .await;
-        match reuse {
-            Ok(None) => {}
-            Ok(Some((family, user_id))) => {
-                let revoked = sqlx::query(
-                    "UPDATE refresh_tokens SET revoked_at=now() \
-                     WHERE family_id=$1 AND revoked_at IS NULL",
-                )
-                .bind(family)
-                .execute(&mut *tx)
-                .await;
-                if revoked.is_err()
-                    || crate::audit::record(
-                        &mut tx,
-                        Some(user_id),
-                        "auth.refresh_reuse",
-                        "refresh_token",
-                        None,
-                        ip(&headers).as_deref(),
-                        serde_json::json!({}),
-                    )
-                    .await
-                    .is_err()
-                    || tx.commit().await.is_err()
-                {
-                    return ApiError::database().into_response();
-                }
-            }
-            Err(_) => return ApiError::database().into_response(),
-        }
-        return ApiError::new(
-            StatusCode::UNAUTHORIZED,
-            "UNAUTHORIZED",
-            "Сессия завершена, войдите снова",
-        )
-        .into_response();
-    };
-
-    let user_id: i64 = row.try_get("user_id").unwrap_or(0);
-    let family: Uuid = row.try_get("family_id").unwrap_or_default();
-    let role_row = sqlx::query("SELECT role,is_active,must_change_password FROM users WHERE id=$1")
-        .bind(user_id)
-        .fetch_optional(&mut *tx)
-        .await;
-    let Ok(Some(role_row)) = role_row else {
-        let _ = tx.rollback().await;
-        return ApiError::new(
-            StatusCode::UNAUTHORIZED,
-            "UNAUTHORIZED",
-            "Сессия завершена, войдите снова",
-        )
-        .into_response();
-    };
-    let active: bool = role_row.try_get("is_active").unwrap_or(false);
-    if !active {
-        let _ = sqlx::query("UPDATE refresh_tokens SET revoked_at=now() WHERE family_id=$1")
-            .bind(family)
-            .execute(&mut *tx)
-            .await;
-        tx.commit().await.ok();
-        return ApiError::new(
-            StatusCode::UNAUTHORIZED,
-            "UNAUTHORIZED",
-            "Учётная запись отключена",
-        )
-        .into_response();
-    }
-    let role: String = role_row.try_get("role").unwrap_or_default();
-
-    let new_refresh = Uuid::new_v4().simple().to_string() + &Uuid::new_v4().simple().to_string();
-    let new_hash = refresh_hash(&new_refresh);
-    let expires = chrono::Utc::now() + chrono::Duration::days(7);
-    let inserted = sqlx::query(
-        "INSERT INTO refresh_tokens (user_id,family_id,token_hash,expires_at) VALUES ($1,$2,$3,$4)",
-    )
-    .bind(user_id)
-    .bind(family)
-    .bind(new_hash)
-    .bind(expires)
-    .execute(&mut *tx)
-    .await;
-    if inserted.is_err() {
-        let _ = tx.rollback().await;
-        return ApiError::database().into_response();
-    }
-
-    let access = match access_token(&state, user_id, &role) {
-        Ok(v) => v,
-        Err(_) => {
-            let _ = tx.rollback().await;
-            return ApiError::new(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "CONFIG_ERROR",
-                "Ошибка настройки сервера",
+        .await?;
+        if let Some((user_id, family)) = reused {
+            revoke_family(&mut tx, family).await?;
+            crate::audit::record(
+                &mut tx,
+                Some(user_id),
+                "auth.refresh_reuse",
+                "refresh_token",
+                None,
+                client_ip.as_deref(),
+                serde_json::json!({}),
             )
-            .into_response();
+            .await?;
+            // Отзыв сохраняется, хотя ответ 401.
+            tx.commit().await?;
         }
+        return Err(ErrorCode::Unauthorized.into());
     };
 
-    if crate::audit::record(
+    let (role, is_active): (String, bool) =
+        sqlx::query_as("SELECT role,is_active FROM users WHERE id=$1")
+            .bind(user_id)
+            .fetch_one(&mut *tx)
+            .await?;
+    if !is_active {
+        revoke_family(&mut tx, family).await?;
+        tx.commit().await?;
+        return Err(ErrorCode::AccountDisabled.into());
+    }
+
+    let new_refresh = new_refresh_token();
+    insert_refresh_token(&mut tx, user_id, family, &new_refresh).await?;
+    let access_token = access_token(&state, user_id, &role)?;
+    crate::audit::record(
         &mut tx,
         Some(user_id),
         "auth.refresh",
         "refresh_token",
         None,
-        ip(&headers).as_deref(),
+        client_ip.as_deref(),
         serde_json::json!({}),
     )
-    .await
-    .is_err()
-        || tx.commit().await.is_err()
-    {
-        return ApiError::database().into_response();
-    }
+    .await?;
+    tx.commit().await?;
 
-    let mut response = (
-        StatusCode::OK,
-        Json(RefreshResponse {
-            access_token: access,
-            role,
-        }),
-    )
-        .into_response();
-    response.headers_mut().append(
-        SET_COOKIE,
-        refresh_cookie(&state, &new_refresh).parse().unwrap(),
-    );
-    response
+    let body = RefreshResponse { access_token, role };
+    with_refresh_cookie(Json(body), &state, &new_refresh)
 }
 
 #[utoipa::path(
@@ -691,134 +449,87 @@ pub async fn refresh(State(state): State<AppState>, headers: HeaderMap) -> Respo
     responses(
         (status = 200, description = "Сессии отозваны", body = OkResponse),
         (status = 401, description = "Нет действующего токена", body = ErrorResponse),
-        (status = 500, description = "Ошибка сервера, изменения не сохранены", body = ErrorResponse)
+        (status = 500, description = "Поломка на сервере, изменения не сохранены", body = ErrorResponse),
+        (status = 503, description = "Временно недоступно, изменения не сохранены", body = ErrorResponse)
     )
 )]
 pub async fn logout(
     State(state): State<AppState>,
     headers: HeaderMap,
     user: AuthenticatedUser,
-) -> Response {
-    let Ok(mut tx) = state.pool.begin().await else {
-        return ApiError::database().into_response();
-    };
-    let revoked = sqlx::query(
+) -> Result<Response, ApiError> {
+    let mut tx = state.pool.begin().await?;
+    sqlx::query(
         "UPDATE refresh_tokens SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL",
     )
     .bind(user.id)
     .execute(&mut *tx)
-    .await;
-    if revoked.is_err()
-        || audit(
-            &mut tx,
-            Some(user.id),
-            "auth.logout",
-            &headers,
-            serde_json::json!({}),
-        )
-        .await
-        .is_err()
-        || tx.commit().await.is_err()
-    {
-        return ApiError::database().into_response();
-    }
-    let mut response = (StatusCode::OK, Json(OkResponse { ok: true })).into_response();
+    .await?;
+    let details = serde_json::json!({});
+    audit(&mut tx, Some(user.id), "auth.logout", &headers, details).await?;
+    tx.commit().await?;
+
+    let mut response = Json(OkResponse { ok: true }).into_response();
     response.headers_mut().append(
         SET_COOKIE,
-        "refresh_token=; HttpOnly; SameSite=Strict; Path=/api/auth; Max-Age=0"
-            .parse()
-            .unwrap(),
+        HeaderValue::from_static(
+            "refresh_token=; HttpOnly; SameSite=Strict; Path=/api/auth; Max-Age=0",
+        ),
     );
-    response
+    Ok(response)
 }
 
 impl FromRequestParts<AppState> for AuthenticatedUser {
-    type Rejection = Response;
+    type Rejection = ApiError;
 
     async fn from_request_parts(
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        let unauthorized = || {
-            ApiError::new(
-                StatusCode::UNAUTHORIZED,
-                "UNAUTHORIZED",
-                "Войдите в систему",
-            )
-            .into_response()
-        };
-
-        let Some(value) = parts.headers.get("authorization") else {
-            return Err(unauthorized());
-        };
-        let Ok(value) = value.to_str() else {
-            return Err(unauthorized());
-        };
-        let Some(token) = value.strip_prefix("Bearer ") else {
-            return Err(unauthorized());
-        };
-        let key = DecodingKey::from_secret(state.jwt_secret.as_bytes()).ok();
-        let Some(key) = key else {
-            return Err(unauthorized());
-        };
+        let token = parts
+            .headers
+            .get("authorization")
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.strip_prefix("Bearer "))
+            .ok_or(ErrorCode::Unauthorized)?;
+        let key = DecodingKey::from_secret(state.jwt_secret.as_bytes())?;
+        // Чем именно плох токен, клиенту знать не нужно.
         let Ok(decoded) = decode::<Claims>(token, &key, &Validation::default()) else {
-            return Err(unauthorized());
+            return Err(ErrorCode::Unauthorized.into());
         };
 
-        let row = sqlx::query(
-            "SELECT id,email,full_name,role,is_active,must_change_password FROM users WHERE id=$1",
+        let row: Option<(i64, String, String, String, bool, bool)> = sqlx::query_as(
+            "SELECT id,email,full_name,role,must_change_password,is_active \
+             FROM users WHERE id=$1",
         )
         .bind(decoded.claims.sub)
         .fetch_optional(&state.pool)
-        .await;
-
-        let row = match row {
-            Ok(Some(row)) => row,
-            Ok(None) => return Err(unauthorized()),
-            Err(_) => {
-                return Err(ApiError::database().into_response());
-            }
-        };
-
-        let is_active: bool = row.try_get("is_active").unwrap_or(false);
+        .await?;
+        let (id, email, full_name, role, must_change_password, is_active) =
+            row.ok_or(ErrorCode::Unauthorized)?;
         if !is_active {
-            return Err(ApiError::new(
-                StatusCode::UNAUTHORIZED,
-                "UNAUTHORIZED",
-                "Учётная запись отключена",
-            )
-            .into_response());
+            return Err(ErrorCode::AccountDisabled.into());
         }
 
-        let user = AuthenticatedUser {
-            id: row.try_get("id").unwrap_or(0),
-            email: row.try_get("email").unwrap_or_default(),
-            full_name: row.try_get("full_name").unwrap_or_default(),
-            role: row.try_get("role").unwrap_or_default(),
-            must_change_password: row.try_get("must_change_password").unwrap_or(false),
-        };
-
-        if user.must_change_password {
-            let path = parts.uri.path();
-            let allowed = matches!(
-                path,
-                "/api/auth/me" | "/api/auth/password" | "/api/auth/logout"
-            );
-            if !allowed {
-                return Err(ApiError::new(
-                    StatusCode::FORBIDDEN,
-                    "PASSWORD_CHANGE_REQUIRED",
-                    "Смените пароль, чтобы продолжить",
-                )
-                .into_response());
-            }
+        let allowed_with_temporary_password = matches!(
+            parts.uri.path(),
+            "/api/auth/me" | "/api/auth/password" | "/api/auth/logout"
+        );
+        if must_change_password && !allowed_with_temporary_password {
+            return Err(ErrorCode::PasswordChangeRequired.into());
         }
 
-        Ok(user)
+        Ok(Self {
+            id,
+            email,
+            full_name,
+            role,
+            must_change_password,
+        })
     }
 }
 
-async fn access_denied(state: &AppState, parts: &Parts, user: &AuthenticatedUser) -> Response {
+async fn access_denied(state: &AppState, parts: &Parts, user: &AuthenticatedUser) -> ApiError {
     // Данные не меняются, поэтому при сбое журнала отказ остаётся отказом, а ошибка идёт в лог.
     let recorded = async {
         let mut conn = state.pool.acquire().await?;
@@ -837,11 +548,11 @@ async fn access_denied(state: &AppState, parts: &Parts, user: &AuthenticatedUser
     if let Err(error) = recorded {
         tracing::error!(%error, user_id = user.id, "access.denied was not recorded");
     }
-    ApiError::new(StatusCode::FORBIDDEN, "FORBIDDEN", "Недостаточно прав").into_response()
+    ErrorCode::Forbidden.into()
 }
 
 impl FromRequestParts<AppState> for SupplierAccess {
-    type Rejection = Response;
+    type Rejection = ApiError;
 
     async fn from_request_parts(
         parts: &mut Parts,
@@ -856,7 +567,7 @@ impl FromRequestParts<AppState> for SupplierAccess {
 }
 
 impl FromRequestParts<AppState> for ManagerAccess {
-    type Rejection = Response;
+    type Rejection = ApiError;
 
     async fn from_request_parts(
         parts: &mut Parts,
@@ -871,7 +582,7 @@ impl FromRequestParts<AppState> for ManagerAccess {
 }
 
 impl FromRequestParts<AppState> for ManagerOrAdminAccess {
-    type Rejection = Response;
+    type Rejection = ApiError;
 
     async fn from_request_parts(
         parts: &mut Parts,
@@ -886,7 +597,7 @@ impl FromRequestParts<AppState> for ManagerOrAdminAccess {
 }
 
 impl FromRequestParts<AppState> for AdminAccess {
-    type Rejection = Response;
+    type Rejection = ApiError;
 
     async fn from_request_parts(
         parts: &mut Parts,
@@ -900,36 +611,76 @@ impl FromRequestParts<AppState> for AdminAccess {
     }
 }
 
-pub(crate) const PASSWORD_TOO_SHORT: &str = "Пароль должен быть не короче 8 символов";
+pub(crate) const PASSWORD_MIN_CHARS: usize = 8;
 
-/// Считает символы, а не байты: русская буква занимает два.
-pub(crate) fn password_is_long_enough(password: &str) -> bool {
-    password.chars().count() >= 8
-}
-
+/// Длину пароля проверяет `FieldErrors::password`.
 pub fn hash_password(password: &str) -> Result<String, String> {
-    if !password_is_long_enough(password) {
-        return Err(PASSWORD_TOO_SHORT.into());
-    }
     let salt = SaltString::generate(&mut rand_core::OsRng);
-    Ok(Argon2::default()
+    Argon2::default()
         .hash_password(password.as_bytes(), &salt)
-        .map_err(|e| e.to_string())?
-        .to_string())
+        .map(|hash| hash.to_string())
+        .map_err(|error| error.to_string())
 }
 
-fn verify_password(password: &str, hash: &str) -> bool {
-    let parsed = match PasswordHash::new(hash) {
-        Ok(v) => v,
-        Err(_) => return false,
-    };
-    Argon2::default()
-        .verify_password(password.as_bytes(), &parsed)
-        .is_ok()
+/// Неверный пароль это `false`, а испорченный хеш в базе это поломка.
+fn verify_password(password: &str, hash: &str) -> Result<bool, ApiError> {
+    use argon2::password_hash::Error;
+    let checked = PasswordHash::new(hash)
+        .and_then(|hash| Argon2::default().verify_password(password.as_bytes(), &hash));
+    match checked {
+        Ok(()) => Ok(true),
+        Err(Error::Password) => Ok(false),
+        Err(error) => Err(ApiError::internal(error.to_string())),
+    }
 }
 
 fn refresh_hash(token: &str) -> String {
     hex::encode(Sha256::digest(token.as_bytes()))
+}
+
+/// Два случайных UUID: 244 бита случайности.
+fn new_refresh_token() -> String {
+    format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
+}
+
+async fn insert_refresh_token(
+    conn: &mut sqlx::PgConnection,
+    user_id: i64,
+    family: Uuid,
+    token: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO refresh_tokens (user_id,family_id,token_hash,expires_at) VALUES ($1,$2,$3,$4)",
+    )
+    .bind(user_id)
+    .bind(family)
+    .bind(refresh_hash(token))
+    .bind(chrono::Utc::now() + chrono::Duration::days(7))
+    .execute(conn)
+    .await
+    .map(|_| ())
+}
+
+async fn revoke_family(conn: &mut sqlx::PgConnection, family: Uuid) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE refresh_tokens SET revoked_at=now() WHERE family_id=$1 AND revoked_at IS NULL",
+    )
+    .bind(family)
+    .execute(conn)
+    .await
+    .map(|_| ())
+}
+
+fn with_refresh_cookie(
+    body: impl IntoResponse,
+    state: &AppState,
+    token: &str,
+) -> Result<Response, ApiError> {
+    let cookie =
+        HeaderValue::from_str(&refresh_cookie(state, token)).map_err(ApiError::internal)?;
+    let mut response = body.into_response();
+    response.headers_mut().append(SET_COOKIE, cookie);
+    Ok(response)
 }
 
 fn refresh_cookie(state: &AppState, token: &str) -> String {
@@ -939,6 +690,14 @@ fn refresh_cookie(state: &AppState, token: &str) -> String {
         7 * 24 * 60 * 60,
         secure.trim_start()
     )
+}
+
+/// Если счётчик прочитать не удалось, вход закрыт: лимит нельзя обойти поломкой.
+async fn check_attempt_limit(state: &AppState, email: &str, ip: &str) -> Result<(), ApiError> {
+    if recent_failed_login_count(state, email, ip).await? >= 5 {
+        return Err(ErrorCode::TooManyAttempts.into());
+    }
+    Ok(())
 }
 
 async fn recent_failed_login_count(

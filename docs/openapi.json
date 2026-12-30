@@ -48,7 +48,17 @@
             }
           },
           "500": {
-            "description": "Ошибка сервера, изменения не сохранены",
+            "description": "Поломка на сервере, изменения не сохранены",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Временно недоступно, изменения не сохранены",
             "content": {
               "application/json": {
                 "schema": {
@@ -127,7 +137,17 @@
             }
           },
           "500": {
-            "description": "Ошибка сервера, изменения не сохранены",
+            "description": "Поломка на сервере, изменения не сохранены",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Временно недоступно, изменения не сохранены",
             "content": {
               "application/json": {
                 "schema": {
@@ -230,7 +250,17 @@
             }
           },
           "500": {
-            "description": "Ошибка сервера, изменения не сохранены",
+            "description": "Поломка на сервере, изменения не сохранены",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Временно недоступно, изменения не сохранены",
             "content": {
               "application/json": {
                 "schema": {
@@ -313,7 +343,17 @@
             }
           },
           "500": {
-            "description": "Ошибка сервера, изменения не сохранены",
+            "description": "Поломка на сервере, изменения не сохранены",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Временно недоступно, изменения не сохранены",
             "content": {
               "application/json": {
                 "schema": {
@@ -382,7 +422,17 @@
             }
           },
           "500": {
-            "description": "Ошибка сервера, изменения не сохранены",
+            "description": "Поломка на сервере, изменения не сохранены",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Временно недоступно, изменения не сохранены",
             "content": {
               "application/json": {
                 "schema": {
@@ -426,7 +476,17 @@
             }
           },
           "500": {
-            "description": "Ошибка сервера, изменения не сохранены",
+            "description": "Поломка на сервере, изменения не сохранены",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Временно недоступно, изменения не сохранены",
             "content": {
               "application/json": {
                 "schema": {
@@ -467,7 +527,17 @@
             }
           },
           "500": {
-            "description": "Ошибка сервера, изменения не сохранены",
+            "description": "Поломка на сервере, изменения не сохранены",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Временно недоступно, изменения не сохранены",
             "content": {
               "application/json": {
                 "schema": {
@@ -538,7 +608,17 @@
             }
           },
           "500": {
-            "description": "Ошибка сервера, изменения не сохранены",
+            "description": "Поломка на сервере, изменения не сохранены",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Временно недоступно, изменения не сохранены",
             "content": {
               "application/json": {
                 "schema": {
@@ -587,7 +667,17 @@
             }
           },
           "500": {
-            "description": "Ошибка сервера, изменения не сохранены",
+            "description": "Поломка на сервере, изменения не сохранены",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Временно недоступно, изменения не сохранены",
             "content": {
               "application/json": {
                 "schema": {
@@ -653,7 +743,17 @@
             }
           },
           "500": {
-            "description": "Ошибка сервера, изменения не сохранены",
+            "description": "Поломка на сервере, изменения не сохранены",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Временно недоступно, изменения не сохранены",
             "content": {
               "application/json": {
                 "schema": {
@@ -751,7 +851,17 @@
             }
           },
           "500": {
-            "description": "Ошибка сервера, изменения не сохранены",
+            "description": "Поломка на сервере, изменения не сохранены",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Временно недоступно, изменения не сохранены",
             "content": {
               "application/json": {
                 "schema": {
@@ -840,7 +950,17 @@
             }
           },
           "500": {
-            "description": "Ошибка сервера, изменения не сохранены",
+            "description": "Поломка на сервере, изменения не сохранены",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Временно недоступно, изменения не сохранены",
             "content": {
               "application/json": {
                 "schema": {
@@ -894,7 +1014,17 @@
             }
           },
           "500": {
-            "description": "Ошибка сервера, изменения не сохранены",
+            "description": "Поломка на сервере, изменения не сохранены",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Временно недоступно, изменения не сохранены",
             "content": {
               "application/json": {
                 "schema": {
@@ -967,7 +1097,17 @@
             }
           },
           "500": {
-            "description": "Ошибка сервера, изменения не сохранены",
+            "description": "Поломка на сервере, изменения не сохранены",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Временно недоступно, изменения не сохранены",
             "content": {
               "application/json": {
                 "schema": {
@@ -1070,7 +1210,17 @@
             }
           },
           "500": {
-            "description": "Ошибка сервера, изменения не сохранены",
+            "description": "Поломка на сервере, изменения не сохранены",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Временно недоступно, изменения не сохранены",
             "content": {
               "application/json": {
                 "schema": {
@@ -1123,6 +1273,33 @@
           }
         }
       },
+      "ErrorCode": {
+        "type": "string",
+        "description": "Коды ошибок. Новый код добавляется здесь и попадает в `docs/openapi.json`.",
+        "enum": [
+          "VALIDATION_ERROR",
+          "NO_CHANGES",
+          "INVALID_CURRENT_PASSWORD",
+          "UNAUTHORIZED",
+          "ACCOUNT_DISABLED",
+          "INVALID_CREDENTIALS",
+          "FORBIDDEN",
+          "PASSWORD_CHANGE_REQUIRED",
+          "USER_NOT_FOUND",
+          "SUPPLIER_NOT_FOUND",
+          "EMAIL_TAKEN",
+          "BIN_TAKEN",
+          "CANNOT_DISABLE_SELF",
+          "CANNOT_CHANGE_OWN_ROLE",
+          "CANNOT_RESET_OWN_PASSWORD",
+          "SUPPLIER_ROLE_FIXED",
+          "PROFILE_BLOCKED",
+          "STATUS_CHANGED",
+          "TOO_MANY_ATTEMPTS",
+          "INTERNAL_ERROR",
+          "SERVICE_UNAVAILABLE"
+        ]
+      },
       "ErrorResponse": {
         "type": "object",
         "description": "Единый формат ошибок API.",
@@ -1132,8 +1309,7 @@
         ],
         "properties": {
           "code": {
-            "type": "string",
-            "example": "VALIDATION_ERROR"
+            "$ref": "#/components/schemas/ErrorCode"
           },
           "fields": {
             "type": "object",
@@ -1470,7 +1646,8 @@
         ],
         "properties": {
           "created_at": {
-            "type": "string"
+            "type": "string",
+            "format": "date-time"
           },
           "email": {
             "type": "string"

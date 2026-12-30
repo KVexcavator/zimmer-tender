@@ -1,22 +1,20 @@
 use crate::AppState;
 use crate::auth::AdminAccess;
-use crate::error::{ApiError, ErrorResponse, FieldErrors};
+use crate::error::{ApiError, ErrorCode, ErrorResponse, FieldCode, FieldErrors};
 use axum::{
     Json,
     extract::{Path, State},
     http::{HeaderMap, StatusCode, header},
-    response::{IntoResponse, Response},
+    response::IntoResponse,
 };
 use serde::{Deserialize, Serialize};
-use sqlx::Row;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
 // `supplier` появляется только через регистрацию вместе с профилем поставщика.
 const ASSIGNABLE_ROLES: [&str; 4] = ["admin", "manager", "expert", "approver"];
-const ROLE_MESSAGE: &str = "Выберите роль сотрудника";
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize, ToSchema, sqlx::FromRow)]
 pub struct UserView {
     id: i64,
     email: String,
@@ -24,7 +22,9 @@ pub struct UserView {
     role: String,
     is_active: bool,
     must_change_password: bool,
-    created_at: String,
+    #[schema(value_type = String, format = DateTime)]
+    #[serde(serialize_with = "rfc3339")]
+    created_at: chrono::DateTime<chrono::Utc>,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -49,17 +49,11 @@ pub struct TemporaryPasswordResponse {
     temporary_password: String,
 }
 
-fn row_to_user(row: &sqlx::postgres::PgRow) -> Result<UserView, sqlx::Error> {
-    let created_at: chrono::DateTime<chrono::Utc> = row.try_get("created_at")?;
-    Ok(UserView {
-        id: row.try_get("id")?,
-        email: row.try_get("email")?,
-        full_name: row.try_get("full_name")?,
-        role: row.try_get("role")?,
-        is_active: row.try_get("is_active")?,
-        must_change_password: row.try_get("must_change_password")?,
-        created_at: created_at.to_rfc3339(),
-    })
+fn rfc3339<S: serde::Serializer>(
+    at: &chrono::DateTime<chrono::Utc>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(&at.to_rfc3339())
 }
 
 async fn revoke_refresh_tokens(
@@ -84,22 +78,21 @@ async fn revoke_refresh_tokens(
         (status = 200, description = "Пользователи", body = [UserView]),
         (status = 401, description = "Нет действующего токена", body = ErrorResponse),
         (status = 403, description = "Роль не разрешена или нужно сменить пароль", body = ErrorResponse),
-        (status = 500, description = "Ошибка сервера, изменения не сохранены", body = ErrorResponse)
+        (status = 500, description = "Поломка на сервере, изменения не сохранены", body = ErrorResponse),
+        (status = 503, description = "Временно недоступно, изменения не сохранены", body = ErrorResponse)
     )
 )]
-pub async fn list_users(State(state): State<AppState>, _access: AdminAccess) -> Response {
-    let rows = sqlx::query(
-        "SELECT id,email,full_name,role,is_active,must_change_password,created_at FROM users ORDER BY id",
+pub async fn list_users(
+    State(state): State<AppState>,
+    _access: AdminAccess,
+) -> Result<Json<Vec<UserView>>, ApiError> {
+    let users = sqlx::query_as(
+        "SELECT id,email,full_name,role,is_active,must_change_password,created_at \
+         FROM users ORDER BY id",
     )
     .fetch_all(&state.pool)
-    .await;
-    match rows {
-        Ok(rows) => match rows.iter().map(row_to_user).collect::<Result<Vec<_>, _>>() {
-            Ok(out) => (StatusCode::OK, Json(out)).into_response(),
-            Err(_) => ApiError::database().into_response(),
-        },
-        Err(_) => ApiError::database().into_response(),
-    }
+    .await?;
+    Ok(Json(users))
 }
 
 #[utoipa::path(
@@ -114,7 +107,8 @@ pub async fn list_users(State(state): State<AppState>, _access: AdminAccess) -> 
         (status = 401, description = "Нет действующего токена", body = ErrorResponse),
         (status = 403, description = "Роль не разрешена или нужно сменить пароль", body = ErrorResponse),
         (status = 409, description = "Email уже занят", body = ErrorResponse),
-        (status = 500, description = "Ошибка сервера, изменения не сохранены", body = ErrorResponse)
+        (status = 500, description = "Поломка на сервере, изменения не сохранены", body = ErrorResponse),
+        (status = 503, description = "Временно недоступно, изменения не сохранены", body = ErrorResponse)
     )
 )]
 pub async fn create_user(
@@ -122,61 +116,30 @@ pub async fn create_user(
     headers: HeaderMap,
     access: AdminAccess,
     Json(body): Json<CreateUserRequest>,
-) -> Response {
+) -> Result<(StatusCode, Json<UserView>), ApiError> {
     let admin = access.0;
-    let email = body.email.trim().to_lowercase();
-    let full_name = body.full_name.trim().to_string();
     let mut errors = FieldErrors::default();
-    errors.email(&email);
-    errors.require(!full_name.is_empty(), "full_name", "Укажите имя");
+    errors.email(&body.email);
+    errors.filled("full_name", &body.full_name);
     errors.password(&body.password);
-    errors.require(
-        ASSIGNABLE_ROLES.contains(&body.role.as_str()),
-        "role",
-        ROLE_MESSAGE,
-    );
-    if let Err(error) = errors.finish() {
-        return error.into_response();
-    }
+    let assignable = ASSIGNABLE_ROLES.contains(&body.role.as_str());
+    errors.require(assignable, "role", FieldCode::NotAllowed);
+    errors.finish()?;
+    let hash = crate::auth::hash_password(&body.password).map_err(ApiError::internal)?;
 
-    let hash = match crate::auth::hash_password(&body.password) {
-        Ok(v) => v,
-        Err(e) => return ApiError::validation(&e).into_response(),
-    };
-
-    let mut tx = match state.pool.begin().await {
-        Ok(v) => v,
-        Err(_) => return ApiError::database().into_response(),
-    };
-
-    let result = sqlx::query(
+    let mut tx = state.pool.begin().await?;
+    let user: UserView = sqlx::query_as(
         "INSERT INTO users (email,password_hash,full_name,role,is_active,must_change_password) \
          VALUES ($1,$2,$3,$4,true,true) \
          RETURNING id,email,full_name,role,is_active,must_change_password,created_at",
     )
-    .bind(&email)
+    .bind(body.email.trim().to_lowercase())
     .bind(&hash)
-    .bind(&full_name)
+    .bind(body.full_name.trim())
     .bind(&body.role)
     .fetch_one(&mut *tx)
-    .await;
-
-    let row = match result {
-        Ok(row) => row,
-        Err(sqlx::Error::Database(e)) if e.is_unique_violation() => {
-            return ApiError::conflict("Этот email уже занят")
-                .on_field("email")
-                .into_response();
-        }
-        Err(_) => return ApiError::database().into_response(),
-    };
-
-    let user = match row_to_user(&row) {
-        Ok(v) => v,
-        Err(_) => return ApiError::database().into_response(),
-    };
-
-    if crate::audit::record(
+    .await?;
+    crate::audit::record(
         &mut tx,
         Some(admin.id),
         "user.create",
@@ -185,17 +148,9 @@ pub async fn create_user(
         crate::auth::ip(&headers).as_deref(),
         serde_json::json!({"email": user.email, "role": user.role}),
     )
-    .await
-    .is_err()
-    {
-        return ApiError::database().into_response();
-    }
-
-    if tx.commit().await.is_err() {
-        return ApiError::database().into_response();
-    }
-
-    (StatusCode::CREATED, Json(user)).into_response()
+    .await?;
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, Json(user)))
 }
 
 #[utoipa::path(
@@ -212,7 +167,8 @@ pub async fn create_user(
         (status = 403, description = "Роль не разрешена или нужно сменить пароль", body = ErrorResponse),
         (status = 404, description = "Не найдено", body = ErrorResponse),
         (status = 409, description = "Email занят, правка себя или роли supplier", body = ErrorResponse),
-        (status = 500, description = "Ошибка сервера, изменения не сохранены", body = ErrorResponse)
+        (status = 500, description = "Поломка на сервере, изменения не сохранены", body = ErrorResponse),
+        (status = 503, description = "Временно недоступно, изменения не сохранены", body = ErrorResponse)
     )
 )]
 pub async fn update_user(
@@ -221,67 +177,51 @@ pub async fn update_user(
     access: AdminAccess,
     Path(id): Path<i64>,
     Json(body): Json<UpdateUserRequest>,
-) -> Response {
+) -> Result<Json<UserView>, ApiError> {
     let admin = access.0;
-
     let email = body.email.map(|v| v.trim().to_lowercase());
     let full_name = body.full_name.map(|v| v.trim().to_string());
     let role = body.role;
     let is_active = body.is_active;
 
     if email.is_none() && full_name.is_none() && role.is_none() && is_active.is_none() {
-        return ApiError::validation("Нет изменений").into_response();
+        return Err(ErrorCode::NoChanges.into());
     }
     let mut errors = FieldErrors::default();
     if let Some(email) = &email {
         errors.email(email);
     }
     if let Some(full_name) = &full_name {
-        errors.require(!full_name.is_empty(), "full_name", "Укажите имя");
+        errors.filled("full_name", full_name);
     }
     if let Some(role) = role.as_deref() {
-        errors.require(ASSIGNABLE_ROLES.contains(&role), "role", ROLE_MESSAGE);
+        let assignable = ASSIGNABLE_ROLES.contains(&role);
+        errors.require(assignable, "role", FieldCode::NotAllowed);
     }
-    if let Err(error) = errors.finish() {
-        return error.into_response();
-    }
+    errors.finish()?;
     if admin.id == id {
         if is_active == Some(false) {
-            return ApiError::conflict("Нельзя отключить самого себя").into_response();
+            return Err(ErrorCode::CannotDisableSelf.into());
         }
         if role.as_deref().is_some_and(|role| role != admin.role) {
-            return ApiError::conflict("Нельзя изменить свою роль").into_response();
+            return Err(ErrorCode::CannotChangeOwnRole.into());
         }
     }
 
-    let mut tx = match state.pool.begin().await {
-        Ok(v) => v,
-        Err(_) => return ApiError::database().into_response(),
-    };
-
-    let current = sqlx::query(
+    let mut tx = state.pool.begin().await?;
+    let current: UserView = sqlx::query_as(
         "SELECT id,email,full_name,role,is_active,must_change_password,created_at \
          FROM users WHERE id=$1 FOR UPDATE",
     )
     .bind(id)
     .fetch_optional(&mut *tx)
-    .await;
-    let current = match current {
-        Ok(Some(row)) => match row_to_user(&row) {
-            Ok(v) => v,
-            Err(_) => return ApiError::database().into_response(),
-        },
-        Ok(None) => {
-            return ApiError::not_found("Пользователь не найден").into_response();
-        }
-        Err(_) => return ApiError::database().into_response(),
-    };
-
+    .await?
+    .ok_or(ErrorCode::UserNotFound)?;
     if current.role == "supplier" && role.is_some() {
-        return ApiError::conflict("Роль поставщика изменить нельзя").into_response();
+        return Err(ErrorCode::SupplierRoleFixed.into());
     }
 
-    let result = sqlx::query(
+    let user: UserView = sqlx::query_as(
         "UPDATE users SET email=COALESCE($1,email), full_name=COALESCE($2,full_name), \
          role=COALESCE($3,role), is_active=COALESCE($4,is_active) WHERE id=$5 \
          RETURNING id,email,full_name,role,is_active,must_change_password,created_at",
@@ -292,25 +232,11 @@ pub async fn update_user(
     .bind(is_active)
     .bind(id)
     .fetch_one(&mut *tx)
-    .await;
-    let user = match result {
-        Ok(row) => match row_to_user(&row) {
-            Ok(v) => v,
-            Err(_) => return ApiError::database().into_response(),
-        },
-        Err(sqlx::Error::Database(e)) if e.is_unique_violation() => {
-            return ApiError::conflict("Этот email уже занят")
-                .on_field("email")
-                .into_response();
-        }
-        Err(_) => return ApiError::database().into_response(),
-    };
-
-    if !user.is_active && revoke_refresh_tokens(&mut tx, id).await.is_err() {
-        return ApiError::database().into_response();
+    .await?;
+    if !user.is_active {
+        revoke_refresh_tokens(&mut tx, id).await?;
     }
-
-    if crate::audit::record(
+    crate::audit::record(
         &mut tx,
         Some(admin.id),
         "user.update",
@@ -324,17 +250,9 @@ pub async fn update_user(
             "is_active": {"from": current.is_active, "to": user.is_active},
         }),
     )
-    .await
-    .is_err()
-    {
-        return ApiError::database().into_response();
-    }
-
-    if tx.commit().await.is_err() {
-        return ApiError::database().into_response();
-    }
-
-    (StatusCode::OK, Json(user)).into_response()
+    .await?;
+    tx.commit().await?;
+    Ok(Json(user))
 }
 
 #[utoipa::path(
@@ -349,7 +267,8 @@ pub async fn update_user(
         (status = 403, description = "Роль не разрешена или нужно сменить пароль", body = ErrorResponse),
         (status = 404, description = "Не найдено", body = ErrorResponse),
         (status = 409, description = "Свой пароль так сбросить нельзя", body = ErrorResponse),
-        (status = 500, description = "Ошибка сервера, изменения не сохранены", body = ErrorResponse)
+        (status = 500, description = "Поломка на сервере, изменения не сохранены", body = ErrorResponse),
+        (status = 503, description = "Временно недоступно, изменения не сохранены", body = ErrorResponse)
     )
 )]
 pub async fn reset_password(
@@ -357,50 +276,26 @@ pub async fn reset_password(
     headers: HeaderMap,
     access: AdminAccess,
     Path(id): Path<i64>,
-) -> Response {
+) -> Result<impl IntoResponse, ApiError> {
     let admin = access.0;
     if admin.id == id {
-        return ApiError::conflict("Свой пароль меняйте на странице «Смена пароля»")
-            .into_response();
+        return Err(ErrorCode::CannotResetOwnPassword.into());
     }
-
     let temporary_password = Uuid::new_v4().simple().to_string();
-    let hash = match crate::auth::hash_password(&temporary_password) {
-        Ok(v) => v,
-        Err(_) => {
-            return ApiError::new(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "INTERNAL_ERROR",
-                "Не удалось создать пароль",
-            )
-            .into_response();
-        }
-    };
+    let hash = crate::auth::hash_password(&temporary_password).map_err(ApiError::internal)?;
 
-    let mut tx = match state.pool.begin().await {
-        Ok(v) => v,
-        Err(_) => return ApiError::database().into_response(),
-    };
-
+    let mut tx = state.pool.begin().await?;
     let updated =
         sqlx::query("UPDATE users SET password_hash=$1, must_change_password=true WHERE id=$2")
             .bind(&hash)
             .bind(id)
             .execute(&mut *tx)
-            .await;
-    match updated {
-        Ok(result) if result.rows_affected() == 0 => {
-            return ApiError::not_found("Пользователь не найден").into_response();
-        }
-        Ok(_) => {}
-        Err(_) => return ApiError::database().into_response(),
+            .await?;
+    if updated.rows_affected() == 0 {
+        return Err(ErrorCode::UserNotFound.into());
     }
-
-    if revoke_refresh_tokens(&mut tx, id).await.is_err() {
-        return ApiError::database().into_response();
-    }
-
-    if crate::audit::record(
+    revoke_refresh_tokens(&mut tx, id).await?;
+    crate::audit::record(
         &mut tx,
         Some(admin.id),
         "auth.password_reset",
@@ -409,20 +304,11 @@ pub async fn reset_password(
         crate::auth::ip(&headers).as_deref(),
         serde_json::json!({}),
     )
-    .await
-    .is_err()
-    {
-        return ApiError::database().into_response();
-    }
+    .await?;
+    tx.commit().await?;
 
-    if tx.commit().await.is_err() {
-        return ApiError::database().into_response();
-    }
-
-    (
-        StatusCode::OK,
+    Ok((
         [(header::CACHE_CONTROL, "no-store")],
         Json(TemporaryPasswordResponse { temporary_password }),
-    )
-        .into_response()
+    ))
 }

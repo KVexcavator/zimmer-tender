@@ -269,6 +269,12 @@ async fn password_change_requires_current_and_revokes_other_sessions(pool: PgPoo
 #[sqlx::test(migrations = "./migrations")]
 async fn password_change_limits_guessing(pool: PgPool) {
     let user_id = insert_user(&pool, "guess@example.kz", "manager").await;
+    sqlx::query("UPDATE users SET password_hash=$1 WHERE id=$2")
+        .bind(app::auth::hash_password("Current123!").unwrap())
+        .bind(user_id)
+        .execute(&pool)
+        .await
+        .unwrap();
     let state = test_state(pool.clone()).await;
     let auth = bearer(&token(&state.jwt_secret, user_id, "manager"));
 

@@ -1,4 +1,6 @@
-use std::collections::BTreeMap;
+//! Единственный путь ошибок API: сбой → `ApiError` → ответ с кодом и запись причины.
+
+use std::{collections::BTreeMap, error::Error};
 
 use axum::{
     Json,
@@ -8,79 +10,241 @@ use axum::{
 use serde::Serialize;
 use utoipa::ToSchema;
 
-/// Единый формат ошибок API.
-#[derive(Debug, Serialize, ToSchema)]
-pub struct ErrorResponse {
-    #[schema(example = "VALIDATION_ERROR")]
-    pub code: &'static str,
-    /// Текст для пользователя.
-    pub message: String,
-    /// Ошибки отдельных полей запроса: имя поля и текст.
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    #[schema(required = false, example = json!({"bin": "БИН должен содержать 12 цифр"}))]
-    pub fields: BTreeMap<&'static str, String>,
+type Cause = Box<dyn Error + Send + Sync>;
+
+/// Коды ошибок. Новый код добавляется здесь и попадает в `docs/openapi.json`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ErrorCode {
+    ValidationError,
+    NoChanges,
+    InvalidCurrentPassword,
+    Unauthorized,
+    AccountDisabled,
+    InvalidCredentials,
+    Forbidden,
+    PasswordChangeRequired,
+    UserNotFound,
+    SupplierNotFound,
+    EmailTaken,
+    BinTaken,
+    CannotDisableSelf,
+    CannotChangeOwnRole,
+    CannotResetOwnPassword,
+    SupplierRoleFixed,
+    ProfileBlocked,
+    StatusChanged,
+    TooManyAttempts,
+    InternalError,
+    ServiceUnavailable,
 }
 
-#[derive(Debug)]
-pub struct ApiError {
-    status: StatusCode,
-    body: ErrorResponse,
-}
-
-impl ApiError {
-    pub fn new(status: StatusCode, code: &'static str, message: &str) -> Self {
-        Self {
-            status,
-            body: ErrorResponse {
-                code,
-                message: message.to_string(),
-                fields: BTreeMap::new(),
-            },
+impl ErrorCode {
+    pub fn status(self) -> StatusCode {
+        match self {
+            Self::ValidationError | Self::NoChanges | Self::InvalidCurrentPassword => {
+                StatusCode::BAD_REQUEST
+            }
+            Self::Unauthorized | Self::AccountDisabled | Self::InvalidCredentials => {
+                StatusCode::UNAUTHORIZED
+            }
+            Self::Forbidden | Self::PasswordChangeRequired => StatusCode::FORBIDDEN,
+            Self::UserNotFound | Self::SupplierNotFound => StatusCode::NOT_FOUND,
+            Self::EmailTaken
+            | Self::BinTaken
+            | Self::CannotDisableSelf
+            | Self::CannotChangeOwnRole
+            | Self::CannotResetOwnPassword
+            | Self::SupplierRoleFixed
+            | Self::ProfileBlocked
+            | Self::StatusChanged => StatusCode::CONFLICT,
+            Self::TooManyAttempts => StatusCode::TOO_MANY_REQUESTS,
+            Self::InternalError => StatusCode::INTERNAL_SERVER_ERROR,
+            Self::ServiceUnavailable => StatusCode::SERVICE_UNAVAILABLE,
         }
     }
 
-    pub fn database() -> Self {
-        Self::new(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "DATABASE_ERROR",
-            "Ошибка базы данных, попробуйте ещё раз",
-        )
+    // TODO(2.6, пункт 5): тексты переезжают на фронт, сервер отдаёт только коды.
+    fn message(self) -> &'static str {
+        match self {
+            Self::ValidationError => "Проверьте заполнение полей",
+            Self::NoChanges => "Нет изменений",
+            Self::InvalidCurrentPassword => "Неверный текущий пароль",
+            Self::Unauthorized => "Сессия завершена, войдите снова",
+            Self::AccountDisabled => "Учётная запись отключена",
+            Self::InvalidCredentials => "Неверный email или пароль",
+            Self::Forbidden => "Недостаточно прав",
+            Self::PasswordChangeRequired => "Смените пароль, чтобы продолжить",
+            Self::UserNotFound => "Пользователь не найден",
+            Self::SupplierNotFound => "Поставщик не найден",
+            Self::EmailTaken => "Этот email уже занят",
+            Self::BinTaken => "Этот БИН уже зарегистрирован",
+            Self::CannotDisableSelf => "Нельзя отключить самого себя",
+            Self::CannotChangeOwnRole => "Нельзя изменить свою роль",
+            Self::CannotResetOwnPassword => "Свой пароль меняйте на странице «Смена пароля»",
+            Self::SupplierRoleFixed => "Роль поставщика изменить нельзя",
+            Self::ProfileBlocked => "Профиль заблокирован, изменить его нельзя",
+            Self::StatusChanged => {
+                "Такое решение недоступно для текущего статуса, обновите страницу"
+            }
+            Self::TooManyAttempts => "Слишком много неудачных попыток, подождите 15 минут",
+            Self::InternalError => "Что-то пошло не так на нашей стороне",
+            Self::ServiceUnavailable => "Сервис временно недоступен, попробуйте через минуту",
+        }
+    }
+}
+
+/// Что не так с отдельным полем запроса.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FieldCode {
+    Required,
+    EmailFormat,
+    BinFormat,
+    TooShort,
+    SameAsCurrent,
+    Wrong,
+    NotAllowed,
+    Taken,
+}
+
+impl FieldCode {
+    fn message(self) -> &'static str {
+        match self {
+            Self::Required => "Заполните это поле",
+            Self::EmailFormat => "Укажите email в виде name@example.kz",
+            Self::BinFormat => "БИН должен содержать 12 цифр",
+            Self::TooShort => "Не короче 8 символов",
+            Self::SameAsCurrent => "Новый пароль должен отличаться от текущего",
+            Self::Wrong => "Неверное значение",
+            Self::NotAllowed => "Выберите значение из списка",
+            Self::Taken => "Уже занято",
+        }
+    }
+}
+
+/// Единый формат ошибок API.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ErrorResponse {
+    pub code: ErrorCode,
+    /// Текст для пользователя.
+    pub message: &'static str,
+    /// Ошибки отдельных полей запроса: имя поля и текст.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    #[schema(required = false, value_type = BTreeMap<String, String>, example = json!({"bin": "БИН должен содержать 12 цифр"}))]
+    pub fields: BTreeMap<&'static str, &'static str>,
+}
+
+/// Ошибка обработчика. Причина нужна для поиска поломки и в ответ не попадает.
+#[derive(Debug)]
+pub struct ApiError {
+    code: ErrorCode,
+    fields: BTreeMap<&'static str, FieldCode>,
+    cause: Option<Cause>,
+}
+
+impl ApiError {
+    /// Поломка на нашей стороне с причиной.
+    pub fn internal(cause: impl Into<Cause>) -> Self {
+        Self::from(ErrorCode::InternalError).caused_by(cause)
     }
 
-    pub fn not_found(message: &str) -> Self {
-        Self::new(StatusCode::NOT_FOUND, "NOT_FOUND", message)
-    }
-
-    pub fn conflict(message: &str) -> Self {
-        Self::new(StatusCode::CONFLICT, "CONFLICT", message)
-    }
-
-    pub fn validation(message: &str) -> Self {
-        Self::new(StatusCode::BAD_REQUEST, "VALIDATION_ERROR", message)
-    }
-
-    /// Привязывает текст ошибки к полю формы.
-    pub fn on_field(mut self, field: &'static str) -> Self {
-        self.body.fields.insert(field, self.body.message.clone());
+    pub fn on_field(mut self, field: &'static str, code: FieldCode) -> Self {
+        self.fields.insert(field, code);
         self
+    }
+
+    fn caused_by(mut self, cause: impl Into<Cause>) -> Self {
+        self.cause = Some(cause.into());
+        self
+    }
+}
+
+impl From<ErrorCode> for ApiError {
+    fn from(code: ErrorCode) -> Self {
+        Self {
+            code,
+            fields: BTreeMap::new(),
+            cause: None,
+        }
+    }
+}
+
+/// Единственное место, где ошибка базы превращается в ответ.
+impl From<sqlx::Error> for ApiError {
+    fn from(error: sqlx::Error) -> Self {
+        let constraint = error
+            .as_database_error()
+            .filter(|e| e.is_unique_violation())
+            .and_then(|e| e.constraint());
+        match constraint {
+            Some("users_email_nocase") => {
+                Self::from(ErrorCode::EmailTaken).on_field("email", FieldCode::Taken)
+            }
+            Some("suppliers_bin_key") => {
+                Self::from(ErrorCode::BinTaken).on_field("bin", FieldCode::Taken)
+            }
+            _ if is_unavailable(&error) => {
+                Self::from(ErrorCode::ServiceUnavailable).caused_by(error)
+            }
+            _ => Self::internal(error),
+        }
+    }
+}
+
+/// База не отвечает: повторить позже имеет смысл.
+fn is_unavailable(error: &sqlx::Error) -> bool {
+    match error {
+        sqlx::Error::Io(_)
+        | sqlx::Error::Tls(_)
+        | sqlx::Error::PoolTimedOut
+        | sqlx::Error::PoolClosed
+        | sqlx::Error::WorkerCrashed => true,
+        // 08: обрыв связи, 57P: остановка или запуск сервера, 53300: кончились подключения.
+        sqlx::Error::Database(error) => error.code().is_some_and(|code| {
+            code.starts_with("08") || code.starts_with("57P") || code == "53300"
+        }),
+        _ => false,
+    }
+}
+
+impl From<jsonwebtoken::errors::Error> for ApiError {
+    fn from(error: jsonwebtoken::errors::Error) -> Self {
+        Self::internal(error)
     }
 }
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        (self.status, Json(self.body)).into_response()
+        let status = self.code.status();
+        if status.is_server_error() {
+            // TODO(2.6, пункт 3): сюда добавится таблица error_log и номер обращения.
+            let cause = self.cause.as_deref().map(|cause| cause.to_string());
+            tracing::error!(code = ?self.code, cause = cause.as_deref(), "request failed");
+        }
+        let fields = self.fields.iter().map(|(k, v)| (*k, v.message()));
+        let body = ErrorResponse {
+            code: self.code,
+            message: self.code.message(),
+            fields: fields.collect(),
+        };
+        (status, Json(body)).into_response()
     }
 }
 
 /// Собирает ошибки всех полей, чтобы показать их разом.
 #[derive(Default)]
-pub struct FieldErrors(BTreeMap<&'static str, String>);
+pub struct FieldErrors(BTreeMap<&'static str, FieldCode>);
 
 impl FieldErrors {
-    pub fn require(&mut self, valid: bool, field: &'static str, message: &str) {
+    /// Запоминает первую ошибку поля.
+    pub fn require(&mut self, valid: bool, field: &'static str, code: FieldCode) {
         if !valid {
-            self.0.entry(field).or_insert_with(|| message.to_string());
+            self.0.entry(field).or_insert(code);
         }
+    }
+
+    pub fn filled(&mut self, field: &'static str, value: &str) {
+        self.require(!value.trim().is_empty(), field, FieldCode::Required);
     }
 
     pub fn email(&mut self, email: &str) {
@@ -88,30 +252,23 @@ impl FieldErrors {
             .trim()
             .split_once('@')
             .is_some_and(|(name, domain)| !name.is_empty() && !domain.is_empty());
-        self.require(valid, "email", "Укажите email в виде name@example.kz");
+        self.require(valid, "email", FieldCode::EmailFormat);
     }
 
     pub fn password(&mut self, password: &str) {
-        self.require(
-            crate::auth::password_is_long_enough(password),
-            "password",
-            crate::auth::PASSWORD_TOO_SHORT,
-        );
+        // Символы, а не байты: русская буква занимает два.
+        let valid = password.chars().count() >= crate::auth::PASSWORD_MIN_CHARS;
+        self.require(valid, "password", FieldCode::TooShort);
     }
 
     pub fn finish(self) -> Result<(), ApiError> {
-        let mut messages = self.0.values();
-        let error = match (messages.next(), messages.next()) {
-            (None, _) => return Ok(()),
-            (Some(only), None) => ApiError::validation(only),
-            _ => ApiError::validation("Проверьте заполнение полей"),
-        };
+        if self.0.is_empty() {
+            return Ok(());
+        }
         Err(ApiError {
-            body: ErrorResponse {
-                fields: self.0,
-                ..error.body
-            },
-            ..error
+            code: ErrorCode::ValidationError,
+            fields: self.0,
+            cause: None,
         })
     }
 }
