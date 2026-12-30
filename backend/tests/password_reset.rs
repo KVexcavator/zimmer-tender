@@ -119,7 +119,7 @@ async fn password_reset_full_chain(pool: PgPool) {
     let jwt = session["access_token"].as_str().unwrap().to_string();
     let (status, _, _) = send(&state, "GET", "/api/suppliers", &bearer(&jwt), json!({})).await;
     assert_eq!(status, 403);
-    let body = json!({"password": "Working123!"});
+    let body = json!({"current_password": "Initial123!", "password": "Working123!"});
     let (status, _, _) = send(&state, "POST", "/api/auth/password", &bearer(&jwt), body).await;
     assert_eq!(status, 200);
     let (status, _, old_cookie) = login(&state, email, "Working123!").await;
@@ -147,7 +147,7 @@ async fn password_reset_full_chain(pool: PgPool) {
     let (status, denied, _) = send(&state, "GET", "/api/suppliers", &bearer(&jwt), json!({})).await;
     assert_eq!(status, 403);
     assert_eq!(denied["code"], "PASSWORD_CHANGE_REQUIRED");
-    let body = json!({"password": "Changed123!"});
+    let body = json!({"current_password": temporary, "password": "Changed123!"});
     let (status, _, _) = send(&state, "POST", "/api/auth/password", &bearer(&jwt), body).await;
     assert_eq!(status, 200);
     let (status, _, _) = send(&state, "GET", "/api/suppliers", &bearer(&jwt), json!({})).await;
@@ -218,4 +218,63 @@ async fn password_reset_audit_failure_rolls_back(pool: PgPool) {
             .await
             .unwrap();
     assert_eq!((hash.as_str(), must_change), ("not-used", false));
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn password_change_requires_current_and_revokes_other_sessions(pool: PgPool) {
+    let user_id = insert_user(&pool, "change@example.kz", "manager").await;
+    sqlx::query("UPDATE users SET password_hash=$1 WHERE id=$2")
+        .bind(app::auth::hash_password("Current123!").unwrap())
+        .bind(user_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let state = test_state(pool.clone()).await;
+    let (_, session, own) = login(&state, "change@example.kz", "Current123!").await;
+    let (_, _, other) = login(&state, "change@example.kz", "Current123!").await;
+    let (own, other) = (own.unwrap(), other.unwrap());
+    let auth = [
+        (
+            "authorization",
+            format!("Bearer {}", session["access_token"].as_str().unwrap()),
+        ),
+        ("cookie", own.clone()),
+    ];
+    let uri = "/api/auth/password";
+
+    // Неверный текущий пароль, тот же пароль, короткий пароль: ничего не меняется.
+    for (current, new, code) in [
+        ("Wrong12345!", "Changed123!", "INVALID_CURRENT_PASSWORD"),
+        ("Current123!", "Current123!", "VALIDATION_ERROR"),
+        ("Current123!", "short", "VALIDATION_ERROR"),
+    ] {
+        let body = json!({"current_password": current, "password": new});
+        let (status, response, _) = send(&state, "POST", uri, &auth, body).await;
+        assert_eq!(status, 400);
+        assert_eq!(response["code"], code);
+    }
+
+    let body = json!({"current_password": "Current123!", "password": "Changed123!"});
+    let (status, _, _) = send(&state, "POST", uri, &auth, body).await;
+    assert_eq!(status, 200);
+
+    let cookie = [("cookie", own)];
+    let (status, _, _) = send(&state, "POST", "/api/auth/refresh", &cookie, json!({})).await;
+    assert_eq!(status, 200, "own session survives");
+    let cookie = [("cookie", other)];
+    let (status, _, _) = send(&state, "POST", "/api/auth/refresh", &cookie, json!({})).await;
+    assert_eq!(status, 401, "other session is revoked");
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn password_change_limits_guessing(pool: PgPool) {
+    let user_id = insert_user(&pool, "guess@example.kz", "manager").await;
+    let state = test_state(pool.clone()).await;
+    let auth = bearer(&token(&state.jwt_secret, user_id, "manager"));
+
+    for expected in [400, 400, 400, 400, 400, 429] {
+        let body = json!({"current_password": "Wrong12345!", "password": "Changed123!"});
+        let (status, _, _) = send(&state, "POST", "/api/auth/password", &auth, body).await;
+        assert_eq!(status, expected);
+    }
 }

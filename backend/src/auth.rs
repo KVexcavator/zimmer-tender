@@ -59,6 +59,7 @@ pub struct RegisterRequest {
 
 #[derive(Deserialize)]
 pub struct PasswordRequest {
+    pub current_password: String,
     pub password: String,
 }
 
@@ -324,66 +325,120 @@ pub async fn password(
     user: AuthenticatedUser,
     Json(body): Json<PasswordRequest>,
 ) -> Response {
-    let hash = match hash_password(&body.password) {
-        Ok(v) => v,
-        Err(e) => {
+    let db_error = || {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({"code":"DATABASE_ERROR","message":"database error"})),
+        )
+            .into_response()
+    };
+    let bad_request = |code: &str, message: &str| {
+        (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({"code":code,"message":message})),
+        )
+            .into_response()
+    };
+
+    // Подбор текущего пароля ограничен тем же счётчиком, что и вход.
+    let email = user.email.to_lowercase();
+    let client_ip = ip(&headers).unwrap_or_else(|| "unknown".to_string());
+    match recent_failed_login_count(&state, &email, &client_ip).await {
+        Ok(count) if count >= 5 => {
             return (
-                StatusCode::BAD_REQUEST,
-                Json(serde_json::json!({"code":"VALIDATION_ERROR","message":e})),
+                StatusCode::TOO_MANY_REQUESTS,
+                Json(serde_json::json!({"code":"TOO_MANY_ATTEMPTS","message":"слишком много неудачных попыток"})),
             )
                 .into_response();
         }
+        Ok(_) => {}
+        Err(_) => return db_error(),
+    }
+
+    let Ok(mut tx) = state.pool.begin().await else {
+        return db_error();
     };
-    let mut tx =
-        match state.pool.begin().await {
-            Ok(v) => v,
-            Err(_) => return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(serde_json::json!({"code":"DATABASE_ERROR","message":"database unavailable"})),
-            )
-                .into_response(),
-        };
-    let result =
-        sqlx::query("UPDATE users SET password_hash=$1,must_change_password=false WHERE id=$2")
-            .bind(hash)
+    let current_hash: String =
+        match sqlx::query_scalar("SELECT password_hash FROM users WHERE id=$1 FOR UPDATE")
             .bind(user.id)
-            .execute(&mut *tx)
-            .await;
-    if result.is_err() {
-        return (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({"code":"DATABASE_ERROR","message":"database error"})),
-        )
-            .into_response();
+            .fetch_one(&mut *tx)
+            .await
+        {
+            Ok(v) => v,
+            Err(_) => return db_error(),
+        };
+    if !verify_password(&body.current_password, &current_hash) {
+        let _ = tx.rollback().await;
+        record_failed_login(&state, &email, &client_ip).await;
+        return bad_request("INVALID_CURRENT_PASSWORD", "неверный текущий пароль");
     }
-    if tx.commit().await.is_err() {
-        return (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({"code":"DATABASE_ERROR","message":"database error"})),
-        )
-            .into_response();
+    if body.password == body.current_password {
+        return bad_request(
+            "VALIDATION_ERROR",
+            "новый пароль должен отличаться от текущего",
+        );
     }
-    audit(
-        &state,
+    let hash = match hash_password(&body.password) {
+        Ok(v) => v,
+        Err(e) => return bad_request("VALIDATION_ERROR", &e),
+    };
+
+    if sqlx::query("UPDATE users SET password_hash=$1,must_change_password=false WHERE id=$2")
+        .bind(hash)
+        .bind(user.id)
+        .execute(&mut *tx)
+        .await
+        .is_err()
+    {
+        return db_error();
+    }
+
+    // Остаётся только сессия, из которой меняют пароль. Без её cookie отзываются все.
+    let own_session = refresh_token_from_cookie(&headers).map(refresh_hash);
+    if sqlx::query(
+        "UPDATE refresh_tokens SET revoked_at=now() \
+         WHERE user_id=$1 AND revoked_at IS NULL AND family_id IS DISTINCT FROM ( \
+             SELECT family_id FROM refresh_tokens \
+             WHERE token_hash=$2 AND user_id=$1 AND used_at IS NULL AND revoked_at IS NULL)",
+    )
+    .bind(user.id)
+    .bind(own_session)
+    .execute(&mut *tx)
+    .await
+    .is_err()
+    {
+        return db_error();
+    }
+
+    if crate::audit::record(
+        &mut tx,
         Some(user.id),
         "password.changed",
+        "auth",
+        None,
         ip(&headers).as_deref(),
         serde_json::json!({}),
     )
-    .await;
+    .await
+    .is_err()
+        || tx.commit().await.is_err()
+    {
+        return db_error();
+    }
     (StatusCode::OK, Json(serde_json::json!({"ok":true}))).into_response()
 }
 
-pub async fn refresh(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    let cookie = headers
-        .get("cookie")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or_default();
-    let token = cookie
+fn refresh_token_from_cookie(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get("cookie")?
+        .to_str()
+        .ok()?
         .split(';')
-        .filter_map(|p| p.trim().strip_prefix("refresh_token="))
-        .next();
-    let Some(token) = token else {
+        .find_map(|part| part.trim().strip_prefix("refresh_token="))
+}
+
+pub async fn refresh(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let Some(token) = refresh_token_from_cookie(&headers) else {
         return (
             StatusCode::UNAUTHORIZED,
             Json(serde_json::json!({"code":"UNAUTHORIZED","message":"refresh token required"})),
