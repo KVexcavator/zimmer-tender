@@ -69,6 +69,9 @@ async fn role_matrix_no_token_is_unauthorized(pool: PgPool) {
         ("GET", "/api/suppliers"),
         ("GET", "/api/suppliers/1"),
         ("POST", "/api/suppliers/1/decision"),
+        ("GET", "/api/admin/users"),
+        ("POST", "/api/admin/users"),
+        ("PATCH", "/api/admin/users/1"),
     ];
 
     for (method, path) in paths {
@@ -133,12 +136,45 @@ async fn role_matrix_wrong_role_is_forbidden_and_audited(pool: PgPool) {
         .unwrap();
     assert_eq!(manager_on_supplier.status(), StatusCode::FORBIDDEN);
 
+    let manager_on_admin = router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/api/admin/users")
+                .header(
+                    "authorization",
+                    format!("Bearer {}", token(&secret, manager_id, "manager")),
+                )
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(manager_on_admin.status(), StatusCode::FORBIDDEN);
+
+    let admin_id = insert_user(&pool, "role-matrix-admin@example.kz", "admin").await;
+    let admin_on_users = router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/api/admin/users")
+                .header(
+                    "authorization",
+                    format!("Bearer {}", token(&secret, admin_id, "admin")),
+                )
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(admin_on_users.status(), StatusCode::OK);
+
     let denied: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM audit_log WHERE action='access.denied'")
             .fetch_one(&pool)
             .await
             .unwrap();
-    assert!(denied >= 2, "both role denials must be audited");
+    assert!(denied >= 3, "all role denials must be audited");
 }
 
 #[sqlx::test(migrations = "./migrations")]
@@ -167,4 +203,46 @@ async fn role_matrix_public_routes(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(protected.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn role_matrix_admin_users_only_for_admin(pool: PgPool) {
+    let state = test_state(pool.clone()).await;
+    let mut expected_denials = 0i64;
+
+    for role in ["supplier", "manager", "expert", "approver"] {
+        let id = insert_user(&pool, &format!("matrix-{role}@example.kz"), role).await;
+        let jwt = token(&state.jwt_secret, id, role);
+        for (method, path) in [
+            ("GET", "/api/admin/users"),
+            ("POST", "/api/admin/users"),
+            ("PATCH", "/api/admin/users/1"),
+        ] {
+            let response = router(state.clone())
+                .oneshot(
+                    Request::builder()
+                        .method(method)
+                        .uri(path)
+                        .header("authorization", format!("Bearer {jwt}"))
+                        .header("content-type", "application/json")
+                        .body(Body::from("{}"))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                response.status(),
+                StatusCode::FORBIDDEN,
+                "{role} {method} {path}"
+            );
+            expected_denials += 1;
+        }
+    }
+
+    let denied: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM audit_log WHERE action='access.denied'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(denied, expected_denials);
 }

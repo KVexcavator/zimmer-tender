@@ -2,7 +2,7 @@ use axum::{
     Json, Router,
     extract::State,
     http::StatusCode,
-    routing::{get, post},
+    routing::{get, patch, post},
 };
 use serde::Serialize;
 
@@ -75,5 +75,10 @@ pub fn router(state: AppState) -> Router {
             "/api/suppliers/{id}/decision",
             post(crate::suppliers::decide),
         )
+        .route(
+            "/api/admin/users",
+            get(crate::admin::list_users).post(crate::admin::create_user),
+        )
+        .route("/api/admin/users/{id}", patch(crate::admin::update_user))
         .with_state(state)
 }

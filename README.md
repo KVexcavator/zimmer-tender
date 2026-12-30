@@ -71,12 +71,15 @@ Integration-тесты backend используют отдельную PostgreSQ
 ```bash
 docker compose up -d db s3
 cd backend
+# тесты подхватывают .env, а адрес s3:8333 из него виден только внутри Docker
+export S3_ENDPOINT=http://127.0.0.1:8333
 DATABASE_URL=postgresql://zimmer_test:change_test_password@127.0.0.1:5432/zimmer_tender cargo test health_returns_ok
 DATABASE_URL=postgresql://zimmer_test:change_test_password@127.0.0.1:5432/zimmer_tender cargo test audit_guard
 DATABASE_URL=postgresql://zimmer_test:change_test_password@127.0.0.1:5432/zimmer_tender cargo test auth_extractor
 DATABASE_URL=postgresql://zimmer_test:change_test_password@127.0.0.1:5432/zimmer_tender cargo test role_matrix
 DATABASE_URL=postgresql://zimmer_test:change_test_password@127.0.0.1:5432/zimmer_tender cargo test --test refresh_rotation
 DATABASE_URL=postgresql://zimmer_test:change_test_password@127.0.0.1:5432/zimmer_tender cargo test --test login_attempts
+DATABASE_URL=postgresql://zimmer_test:change_test_password@127.0.0.1:5432/zimmer_tender cargo test --test admin_users
 ```
 
 Frontend:
