@@ -4,10 +4,10 @@ pub async fn run(pool: &PgPool) -> Result<(), String> {
     let password = crate::auth::hash_password("Test1234!")?;
 
     let users = [
-        ("admin@example.kz", "Администратор", "admin"),
-        ("manager@example.kz", "Менеджер закупок", "manager"),
-        ("expert@example.kz", "Эксперт", "expert"),
-        ("approver@example.kz", "Руководитель", "approver"),
+        ("admin@example.kz", "Айгуль Садыкова", "admin"),
+        ("manager@example.kz", "Данияр Ахметов", "manager"),
+        ("expert@example.kz", "Елена Ким", "expert"),
+        ("approver@example.kz", "Марат Оспанов", "approver"),
     ];
 
     for (email, name, role) in users {
