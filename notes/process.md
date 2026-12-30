@@ -6,6 +6,7 @@
 
 | Файл | Что это |
 | --- | --- |
+| [AGENTS.md](../AGENTS.md) | Правила для AI-агента: с чего начать, порядок работы, запреты |
 | [info-tasks.md](info-tasks.md) | Исходное тестовое задание |
 | [tender-platform-plan.md](tender-platform-plan.md) | Общий план площадки и порядок шагов |
 | [plan-1.0.md](plan-1.0.md) | Каркас проекта |
