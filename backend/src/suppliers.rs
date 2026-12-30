@@ -1,13 +1,14 @@
+use crate::AppState;
+use crate::auth::AuthenticatedUser;
 use axum::{
     Json,
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
 };
+
 use serde::{Deserialize, Serialize};
 use sqlx::Row;
-
-use crate::AppState;
 
 #[derive(Serialize)]
 struct SupplierView {
@@ -55,21 +56,14 @@ fn row_view(row: &sqlx::postgres::PgRow) -> Result<SupplierView, sqlx::Error> {
     })
 }
 
-pub async fn profile(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    let Some(claim) = crate::auth::claims(&headers, &state) else {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(serde_json::json!({"code":"UNAUTHORIZED","message":"authentication required"})),
-        )
-            .into_response();
-    };
-    if claim.role != "supplier" {
+pub async fn profile(State(state): State<AppState>, user: AuthenticatedUser) -> Response {
+    if user.role != "supplier" {
         return forbidden();
     }
     let row = sqlx::query(
         "SELECT id,name,bin,address,phone,contact_person,status FROM suppliers WHERE user_id=$1",
     )
-    .bind(claim.sub)
+    .bind(user.id)
     .fetch_optional(&state.pool)
     .await;
     match row {
@@ -97,16 +91,10 @@ pub async fn profile(State(state): State<AppState>, headers: HeaderMap) -> Respo
 pub async fn update_profile(
     State(state): State<AppState>,
     headers: HeaderMap,
+    user: AuthenticatedUser,
     Json(body): Json<SupplierProfileUpdate>,
 ) -> Response {
-    let Some(claim) = crate::auth::claims(&headers, &state) else {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(serde_json::json!({"code":"UNAUTHORIZED","message":"authentication required"})),
-        )
-            .into_response();
-    };
-    if claim.role != "supplier" {
+    if user.role != "supplier" {
         return forbidden();
     }
     if body.bin.len() != 12 || !body.bin.chars().all(|c| c.is_ascii_digit()) {
@@ -124,7 +112,7 @@ pub async fn update_profile(
         }
     };
     let old_status: Option<String> = sqlx::query("SELECT status FROM suppliers WHERE user_id=$1")
-        .bind(claim.sub)
+        .bind(user.id)
         .fetch_optional(&mut *tx)
         .await
         .ok()
@@ -138,7 +126,7 @@ pub async fn update_profile(
         old_status.as_deref().unwrap_or("pending")
     };
     let result=sqlx::query("UPDATE suppliers SET name=$1,bin=$2,address=$3,phone=$4,contact_person=$5,status=$6,decision_reason=NULL,decided_by=NULL,decided_at=NULL WHERE user_id=$7")
-        .bind(body.name.trim()).bind(body.bin.trim()).bind(body.address.unwrap_or_default()).bind(body.phone.unwrap_or_default()).bind(body.contact_person.unwrap_or_default()).bind(status).bind(claim.sub).execute(&mut *tx).await;
+        .bind(body.name.trim()).bind(body.bin.trim()).bind(body.address.unwrap_or_default()).bind(body.phone.unwrap_or_default()).bind(body.contact_person.unwrap_or_default()).bind(status).bind(user.id).execute(&mut *tx).await;
     if result.is_err() {
         return (
             StatusCode::CONFLICT,
@@ -150,7 +138,7 @@ pub async fn update_profile(
     if let Ok(mut conn) = state.pool.acquire().await {
         let _ = crate::audit::record(
             &mut conn,
-            Some(claim.sub),
+            Some(user.id),
             "supplier.profile.changed",
             "supplier",
             None,
@@ -166,15 +154,8 @@ pub async fn update_profile(
         .into_response()
 }
 
-pub async fn list_suppliers(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    let Some(claim) = crate::auth::claims(&headers, &state) else {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(serde_json::json!({"code":"UNAUTHORIZED","message":"authentication required"})),
-        )
-            .into_response();
-    };
-    if !matches!(claim.role.as_str(), "manager" | "admin") {
+pub async fn list_suppliers(State(state): State<AppState>, user: AuthenticatedUser) -> Response {
+    if !matches!(user.role.as_str(), "manager" | "admin") {
         return forbidden();
     }
     let rows = sqlx::query(
@@ -202,17 +183,10 @@ pub async fn list_suppliers(State(state): State<AppState>, headers: HeaderMap) -
 
 pub async fn supplier_detail(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    user: AuthenticatedUser,
     Path(id): Path<i64>,
 ) -> Response {
-    let Some(claim) = crate::auth::claims(&headers, &state) else {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(serde_json::json!({"code":"UNAUTHORIZED","message":"authentication required"})),
-        )
-            .into_response();
-    };
-    if !matches!(claim.role.as_str(), "manager" | "admin") {
+    if !matches!(user.role.as_str(), "manager" | "admin") {
         return forbidden();
     }
     let row = sqlx::query(
@@ -246,17 +220,11 @@ pub async fn supplier_detail(
 pub async fn decide(
     State(state): State<AppState>,
     headers: HeaderMap,
+    user: AuthenticatedUser,
     Path(id): Path<i64>,
     Json(body): Json<SupplierDecision>,
 ) -> Response {
-    let Some(claim) = crate::auth::claims(&headers, &state) else {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(serde_json::json!({"code":"UNAUTHORIZED","message":"authentication required"})),
-        )
-            .into_response();
-    };
-    if claim.role != "manager" {
+    if user.role != "manager" {
         return forbidden();
     }
     if body.reason.trim().is_empty() {
@@ -314,7 +282,7 @@ pub async fn decide(
             .into_response();
     }
     let r=sqlx::query("UPDATE suppliers SET status=$1,decision_reason=$2,decided_by=$3,decided_at=now() WHERE id=$4")
-        .bind(&body.status).bind(body.reason.trim()).bind(claim.sub).bind(id).execute(&mut *tx).await;
+        .bind(&body.status).bind(body.reason.trim()).bind(user.id).bind(id).execute(&mut *tx).await;
     if r.is_err() {
         return (
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -326,7 +294,7 @@ pub async fn decide(
     if let Ok(mut conn) = state.pool.acquire().await {
         let _ = crate::audit::record(
             &mut conn,
-            Some(claim.sub),
+            Some(user.id),
             "supplier.decision",
             "supplier",
             Some(&id.to_string()),

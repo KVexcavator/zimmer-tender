@@ -73,6 +73,7 @@ docker compose up -d db s3
 cd backend
 DATABASE_URL=postgresql://zimmer_test:change_test_password@127.0.0.1:5432/zimmer_tender cargo test health_returns_ok
 DATABASE_URL=postgresql://zimmer_test:change_test_password@127.0.0.1:5432/zimmer_tender cargo test audit_guard
+DATABASE_URL=postgresql://zimmer_test:change_test_password@127.0.0.1:5432/zimmer_tender cargo test auth_extractor
 ```
 
 Frontend:
