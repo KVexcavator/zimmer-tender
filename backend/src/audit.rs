@@ -3,15 +3,16 @@
 use std::fmt;
 
 use axum::{Json, extract::State};
-use chrono::{Datelike, NaiveDate};
+use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use sqlx::{Postgres, QueryBuilder};
 use utoipa::{IntoParams, ToSchema};
 
 use crate::AppState;
 use crate::auth::AdminAccess;
-use crate::error::{ApiError, ErrorCode, ErrorResponse};
+use crate::error::{ApiError, ErrorResponse};
 use crate::extract::ApiQuery;
+use crate::listing::{Page, push_page, push_period};
 
 /// Все события журнала. Название для экрана задаётся в `frontend/src/audit.ts`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -93,8 +94,6 @@ pub async fn record(
     .map(|_| ())
 }
 
-const PAGE_SIZE: usize = 50;
-
 #[derive(Deserialize, IntoParams)]
 #[serde(deny_unknown_fields)]
 #[into_params(parameter_in = Query)]
@@ -139,13 +138,6 @@ pub struct AuditEvent {
     details: serde_json::Value,
 }
 
-#[derive(Serialize, ToSchema)]
-pub struct AuditPage {
-    items: Vec<AuditEvent>,
-    /// Значение `before` для следующей страницы. Пусто, если записей больше нет.
-    next: Option<i64>,
-}
-
 #[utoipa::path(
     get,
     path = "/api/admin/audit",
@@ -153,7 +145,7 @@ pub struct AuditPage {
     summary = "Журнал действий",
     params(AuditQuery),
     responses(
-        (status = 200, description = "События, новые сверху", body = AuditPage),
+        (status = 200, description = "События, новые сверху", body = Page<AuditEvent>),
         (status = 400, description = "Неверный фильтр", body = ErrorResponse),
         (status = 401, description = "Нет входа", body = ErrorResponse),
         (status = 403, description = "Недостаточно прав", body = ErrorResponse),
@@ -165,13 +157,7 @@ pub async fn list(
     State(state): State<AppState>,
     _access: AdminAccess,
     ApiQuery(filter): ApiQuery<AuditQuery>,
-) -> Result<Json<AuditPage>, ApiError> {
-    // Даты вне этих лет PostgreSQL может не вместить.
-    let mut days = filter.from.iter().chain(filter.to.iter());
-    if days.any(|day| !(2000..=2100).contains(&day.year())) {
-        return Err(ErrorCode::BadRequest.into());
-    }
-
+) -> Result<Json<Page<AuditEvent>>, ApiError> {
     // Имя объекта ищется только для строк страницы, а не для всего журнала.
     let mut query = QueryBuilder::<Postgres>::new(
         "SELECT a.id, a.at, a.actor_id, u.full_name AS actor_name, u.email AS actor_email, \
@@ -200,29 +186,9 @@ pub async fn list(
     if let Some(object_id) = filter.object_id {
         query.push(" AND a.object_id = ").push_bind(object_id);
     }
-    if let Some(from) = filter.from {
-        query
-            .push(" AND a.at >= ")
-            .push_bind(from)
-            .push("::date::timestamp AT TIME ZONE interval '5 hours'");
-    }
-    if let Some(to) = filter.to {
-        query
-            .push(" AND a.at < (")
-            .push_bind(to)
-            .push("::date + 1)::timestamp AT TIME ZONE interval '5 hours'");
-    }
-    if let Some(before) = filter.before {
-        query.push(" AND a.id < ").push_bind(before);
-    }
-    // Лишняя строка показывает, есть ли следующая страница.
-    query
-        .push(" ORDER BY a.id DESC LIMIT ")
-        .push_bind(PAGE_SIZE as i64 + 1);
+    push_period(&mut query, "a.at", filter.from, filter.to)?;
+    push_page(&mut query, "a.id", filter.before);
 
-    let mut items: Vec<AuditEvent> = query.build_query_as().fetch_all(&state.pool).await?;
-    let has_more = items.len() > PAGE_SIZE;
-    items.truncate(PAGE_SIZE);
-    let next = items.last().filter(|_| has_more).map(|event| event.id);
-    Ok(Json(AuditPage { items, next }))
+    let items = query.build_query_as().fetch_all(&state.pool).await?;
+    Ok(Json(Page::new(items, |event: &AuditEvent| event.id)))
 }

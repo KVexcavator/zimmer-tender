@@ -73,12 +73,12 @@ export function errorText(error: AppError): string {
 }
 
 /** Строки для администратора. Время в UTC, как в журнале сбоев и выводе контейнера. */
-export function errorDetails(error: AppError): string[] {
+export function errorDetails(error: AppError) {
   const at = `${error.at.toISOString().slice(0, 19).replace('T', ' ')} UTC`;
   const values = { ...error, at };
   return (Object.keys(DETAIL_LABELS) as (keyof typeof DETAIL_LABELS)[])
     .filter((key) => values[key])
-    .map((key) => `${DETAIL_LABELS[key]}: ${values[key]}`);
+    .map((key) => ({ key, label: DETAIL_LABELS[key], value: String(values[key]) }));
 }
 
 /** Текст ошибки поля или `undefined`, если с полем всё в порядке. */

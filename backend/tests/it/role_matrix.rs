@@ -72,6 +72,7 @@ async fn role_matrix_no_token_is_unauthorized(pool: PgPool) {
         ("POST", "/api/suppliers/1/decision"),
         ("GET", "/api/admin/users"),
         ("GET", "/api/admin/audit"),
+        ("GET", "/api/admin/errors"),
         ("POST", "/api/admin/users"),
         ("PATCH", "/api/admin/users/1"),
         ("POST", "/api/admin/users/1/reset-password"),
@@ -237,6 +238,7 @@ async fn role_matrix_admin_users_only_for_admin(pool: PgPool) {
         for (method, path) in [
             ("GET", "/api/admin/users"),
             ("GET", "/api/admin/audit"),
+            ("GET", "/api/admin/errors"),
             ("POST", "/api/admin/users"),
             ("PATCH", "/api/admin/users/1"),
             ("POST", "/api/admin/users/1/reset-password"),

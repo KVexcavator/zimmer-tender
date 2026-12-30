@@ -107,6 +107,8 @@ describe('кто что видит', () => {
       expect(supplier, detail).not.toContain(detail);
     }
     expect(admin.includes(ID)).toBe(failure);
+    expect(admin.includes(`href="/errors?request=${ID}"`)).toBe(failure);
+    expect(supplier).not.toContain('/errors');
     expect(supplier.includes(ID)).toBe(error.code === 'INTERNAL_ERROR');
   });
 

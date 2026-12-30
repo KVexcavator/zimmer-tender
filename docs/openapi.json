@@ -94,7 +94,135 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AuditPage"
+                  "$ref": "#/components/schemas/Page_AuditEvent"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Неверный фильтр",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Нет входа",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Недостаточно прав",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Поломка на сервере",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Временно недоступно",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/errors": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Журнал сбоев",
+        "operationId": "list",
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "query",
+            "description": "Номер обращения целиком.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "source",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ErrorSource"
+            }
+          },
+          {
+            "name": "code",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ErrorCode"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "Первый день включительно, время Казахстана (UTC+5).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "Последний день включительно, время Казахстана (UTC+5).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "Следующая страница: записи старше этого номера, значение `next` прошлого ответа.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Сбои, последние записанные сверху",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_ErrorEvent"
                 }
               }
             }
@@ -1499,28 +1627,6 @@
           "supplier"
         ]
       },
-      "AuditPage": {
-        "type": "object",
-        "required": [
-          "items"
-        ],
-        "properties": {
-          "items": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/AuditEvent"
-            }
-          },
-          "next": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64",
-            "description": "Значение `before` для следующей страницы. Пусто, если записей больше нет."
-          }
-        }
-      },
       "CreateUserRequest": {
         "type": "object",
         "required": [
@@ -1591,6 +1697,76 @@
           "SERVICE_UNAVAILABLE"
         ]
       },
+      "ErrorEvent": {
+        "type": "object",
+        "required": [
+          "id",
+          "request_id",
+          "occurred_at",
+          "source",
+          "code",
+          "cause",
+          "app_version"
+        ],
+        "properties": {
+          "app_version": {
+            "type": "string"
+          },
+          "cause": {
+            "type": "string"
+          },
+          "code": {
+            "$ref": "#/components/schemas/ErrorCode"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "method": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "occurred_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "request_id": {
+            "type": "string",
+            "description": "Номер обращения, который видел пользователь."
+          },
+          "source": {
+            "$ref": "#/components/schemas/ErrorSource"
+          },
+          "user_email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "user_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Пусто, если пользователь не вошёл или сбой случился раньше проверки входа."
+          },
+          "user_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "ErrorResponse": {
         "type": "object",
         "description": "Единый формат ошибок API. Тексты для пользователя живут на фронте, в `src/errors/texts.ts`.",
@@ -1626,6 +1802,14 @@
             "example": "7f3a9c21"
           }
         }
+      },
+      "ErrorSource": {
+        "type": "string",
+        "description": "Где случился сбой.",
+        "enum": [
+          "api",
+          "scheduler"
+        ]
       },
       "FieldCode": {
         "type": "string",
@@ -1740,6 +1924,182 @@
         "properties": {
           "ok": {
             "type": "boolean"
+          }
+        }
+      },
+      "Page_AuditEvent": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "at",
+                "action",
+                "object_type",
+                "details"
+              ],
+              "properties": {
+                "action": {
+                  "$ref": "#/components/schemas/AuditAction"
+                },
+                "actor_email": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "actor_id": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int64",
+                  "description": "Пусто, если автор неизвестен, например при входе с чужим email."
+                },
+                "actor_name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "details": {
+                  "type": "object"
+                },
+                "id": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "ip": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "object_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "object_name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Нынешнее имя пользователя или название компании."
+                },
+                "object_type": {
+                  "$ref": "#/components/schemas/AuditObject"
+                }
+              }
+            }
+          },
+          "next": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Значение `before` для следующей страницы. Пусто, если записей больше нет."
+          }
+        }
+      },
+      "Page_ErrorEvent": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "request_id",
+                "occurred_at",
+                "source",
+                "code",
+                "cause",
+                "app_version"
+              ],
+              "properties": {
+                "app_version": {
+                  "type": "string"
+                },
+                "cause": {
+                  "type": "string"
+                },
+                "code": {
+                  "$ref": "#/components/schemas/ErrorCode"
+                },
+                "id": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "method": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "occurred_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "path": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "request_id": {
+                  "type": "string",
+                  "description": "Номер обращения, который видел пользователь."
+                },
+                "source": {
+                  "$ref": "#/components/schemas/ErrorSource"
+                },
+                "user_email": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "user_id": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int64",
+                  "description": "Пусто, если пользователь не вошёл или сбой случился раньше проверки входа."
+                },
+                "user_name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            }
+          },
+          "next": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Значение `before` для следующей страницы. Пусто, если записей больше нет."
           }
         }
       },

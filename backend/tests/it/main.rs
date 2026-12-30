@@ -16,6 +16,7 @@ mod audit_guard;
 mod audit_view;
 mod auth_extractor;
 mod error_log;
+mod error_view;
 mod field_errors;
 mod health;
 mod login_attempts;

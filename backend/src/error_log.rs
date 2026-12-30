@@ -1,16 +1,24 @@
-//! Журнал сбоев. Запись идёт в фоне: сбой журнала не должен добавить второй сбой.
+//! Журнал сбоев: запись и просмотр администратором. Запись идёт в фоне: сбой журнала не должен добавить второй сбой.
 
 use std::{
+    fmt,
     sync::{Arc, OnceLock},
     time::Duration,
 };
 
-use chrono::{DateTime, Utc};
-use sqlx::PgPool;
+use axum::{Json, extract::State};
+use chrono::{DateTime, NaiveDate, Utc};
+use serde::{Deserialize, Serialize};
+use sqlx::{PgPool, Postgres, QueryBuilder};
 use tokio::{sync::mpsc, task::JoinHandle};
+use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use crate::error::{ErrorCode, is_unavailable};
+use crate::AppState;
+use crate::auth::AdminAccess;
+use crate::error::{ApiError, ErrorCode, ErrorResponse, is_unavailable};
+use crate::extract::ApiQuery;
+use crate::listing::{Page, push_page, push_period};
 
 /// Сколько сбоев ждут базу. Лишние остаются только в выводе контейнера.
 const QUEUE_SIZE: usize = 1000;
@@ -52,11 +60,25 @@ impl RequestContext {
     }
 }
 
+/// Где случился сбой.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorSource {
+    Api,
+    Scheduler,
+}
+
+impl fmt::Display for ErrorSource {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.serialize(f)
+    }
+}
+
 #[derive(Debug)]
 struct Failure {
     request_id: String,
     occurred_at: DateTime<Utc>,
-    source: &'static str,
+    source: ErrorSource,
     code: String,
     method: Option<String>,
     path: Option<String>,
@@ -90,7 +112,7 @@ impl ErrorLog {
         self.record(Failure {
             request_id: request.id.clone(),
             occurred_at: Utc::now(),
-            source: "api",
+            source: ErrorSource::Api,
             code: code.to_string(),
             method: Some(request.method.clone()),
             path: Some(request.path.clone()),
@@ -103,7 +125,7 @@ impl ErrorLog {
         self.record(Failure {
             request_id: new_request_id(),
             occurred_at: Utc::now(),
-            source: "scheduler",
+            source: ErrorSource::Scheduler,
             code: code.to_string(),
             method: None,
             path: None,
@@ -116,7 +138,7 @@ impl ErrorLog {
     fn record(&self, failure: Failure) {
         tracing::error!(
             request_id = failure.request_id,
-            source = failure.source,
+            source = %failure.source,
             code = failure.code,
             method = failure.method,
             path = failure.path,
@@ -163,7 +185,7 @@ async fn insert(pool: &PgPool, failure: &Failure) -> Result<(), sqlx::Error> {
     )
     .bind(&failure.request_id)
     .bind(failure.occurred_at)
-    .bind(failure.source)
+    .bind(failure.source.to_string())
     .bind(&failure.code)
     .bind(&failure.method)
     .bind(&failure.path)
@@ -182,4 +204,85 @@ pub async fn purge(pool: &PgPool, retention_days: i32) -> Result<u64, sqlx::Erro
         .execute(pool)
         .await
         .map(|result| result.rows_affected())
+}
+
+#[derive(Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub struct ErrorQuery {
+    /// Номер обращения целиком.
+    request_id: Option<String>,
+    source: Option<ErrorSource>,
+    code: Option<ErrorCode>,
+    /// Первый день включительно, время Казахстана (UTC+5).
+    #[param(value_type = Option<String>, format = Date)]
+    from: Option<NaiveDate>,
+    /// Последний день включительно, время Казахстана (UTC+5).
+    #[param(value_type = Option<String>, format = Date)]
+    to: Option<NaiveDate>,
+    /// Следующая страница: записи старше этого номера, значение `next` прошлого ответа.
+    before: Option<i64>,
+}
+
+#[derive(Serialize, ToSchema, sqlx::FromRow)]
+pub struct ErrorEvent {
+    id: i64,
+    /// Номер обращения, который видел пользователь.
+    request_id: String,
+    #[schema(value_type = String, format = DateTime)]
+    #[serde(serialize_with = "crate::admin::rfc3339")]
+    occurred_at: DateTime<Utc>,
+    #[schema(value_type = ErrorSource)]
+    source: String,
+    #[schema(value_type = ErrorCode)]
+    code: String,
+    method: Option<String>,
+    path: Option<String>,
+    /// Пусто, если пользователь не вошёл или сбой случился раньше проверки входа.
+    user_id: Option<i64>,
+    user_name: Option<String>,
+    user_email: Option<String>,
+    cause: String,
+    app_version: String,
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/admin/errors",
+    tag = "admin",
+    summary = "Журнал сбоев",
+    params(ErrorQuery),
+    responses(
+        (status = 200, description = "Сбои, последние записанные сверху", body = Page<ErrorEvent>),
+        (status = 400, description = "Неверный фильтр", body = ErrorResponse),
+        (status = 401, description = "Нет входа", body = ErrorResponse),
+        (status = 403, description = "Недостаточно прав", body = ErrorResponse),
+        (status = 500, description = "Поломка на сервере", body = ErrorResponse),
+        (status = 503, description = "Временно недоступно", body = ErrorResponse)
+    )
+)]
+pub async fn list(
+    State(state): State<AppState>,
+    _access: AdminAccess,
+    ApiQuery(filter): ApiQuery<ErrorQuery>,
+) -> Result<Json<Page<ErrorEvent>>, ApiError> {
+    let mut query = QueryBuilder::<Postgres>::new(
+        "SELECT e.id, e.request_id, e.occurred_at, e.source, e.code, e.method, e.path, \
+         e.user_id, u.full_name AS user_name, u.email AS user_email, e.cause, e.app_version \
+         FROM error_log e LEFT JOIN users u ON u.id = e.user_id WHERE true",
+    );
+    if let Some(request_id) = filter.request_id {
+        query.push(" AND e.request_id = ").push_bind(request_id);
+    }
+    if let Some(source) = filter.source {
+        query.push(" AND e.source = ").push_bind(source.to_string());
+    }
+    if let Some(code) = filter.code {
+        query.push(" AND e.code = ").push_bind(code.to_string());
+    }
+    push_period(&mut query, "e.occurred_at", filter.from, filter.to)?;
+    push_page(&mut query, "e.id", filter.before);
+
+    let items = query.build_query_as().fetch_all(&state.pool).await?;
+    Ok(Json(Page::new(items, |event: &ErrorEvent| event.id)))
 }

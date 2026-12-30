@@ -1,5 +1,6 @@
 import { ROLE_LABELS } from './access';
 import { STATUSES } from './supplier';
+import { setPeriod } from './time';
 
 export type AuditEvent = {
   id: number;
@@ -95,17 +96,13 @@ export type AuditFilter = {
 
 export const NO_FILTER: AuditFilter = { actor: null, action: '', objectType: '', objectId: '', from: '', to: '', refreshes: false };
 
-/** Пока год набирают, поле отдаёт даты вроде 0020-03-01: такие ещё не отправляем. */
-const isReady = (date: string) => date >= '2000' && date <= '2100-12-31';
-
 export function auditPath(filter: AuditFilter): string {
   const query = new URLSearchParams();
   if (filter.actor !== null) query.set('actor', String(filter.actor));
   if (filter.action) query.set('action', filter.action);
   if (filter.objectType) query.set('object_type', filter.objectType);
   if (NUMBERED.includes(filter.objectType) && filter.objectId.trim()) query.set('object_id', filter.objectId.trim());
-  if (isReady(filter.from)) query.set('from', filter.from);
-  if (isReady(filter.to)) query.set('to', filter.to);
+  setPeriod(query, filter);
   if (filter.refreshes) query.set('refreshes', 'true');
   return query.size ? `/api/admin/audit?${query}` : '/api/admin/audit';
 }

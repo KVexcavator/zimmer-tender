@@ -1,7 +1,8 @@
-import { useContext, useState } from 'react';
-import { Alert, AlertTitle, Box, Button, Stack } from '@mui/material';
+import { useContext } from 'react';
+import { Alert, AlertTitle, Box, Button, Link, Stack } from '@mui/material';
 import { SessionContext } from '../session';
-import { clientError, errorDetails, errorText, isFailure } from './appError';
+import { CopyButton } from './CopyButton';
+import { errorDetails, errorText, isFailure } from './appError';
 import type { AppError } from './appError';
 
 type Props = {
@@ -25,32 +26,26 @@ export function ErrorAlert({ error, title, severity = 'error', onRetry }: Props)
     >
       {title && <AlertTitle>{title}</AlertTitle>}
       {errorText(error)}
-      {failure && isAdmin && <Details lines={errorDetails(error)} />}
+      {failure && isAdmin && <Details error={error} />}
     </Alert>
   );
 }
 
-function Details({ lines }: { lines: string[] }) {
-  const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle');
-
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(lines.join('\n'));
-      setState('copied');
-    } catch {
-      setState('failed');
-    }
-  }
-
+function Details({ error }: { error: AppError }) {
+  const lines = errorDetails(error);
   return (
     <Stack spacing={1} sx={{ mt: 1, alignItems: 'flex-start' }}>
       <Box sx={{ fontFamily: 'monospace', fontSize: 13, overflowWrap: 'anywhere', userSelect: 'text' }}>
-        {lines.map((line) => <div key={line}>{line}</div>)}
+        {lines.map(({ key, label, value }) => (
+          <div key={key}>{label}: {key === 'requestId' ? <FailureLink number={value} /> : value}</div>
+        ))}
       </Box>
-      <Button color="inherit" size="small" variant="outlined" onClick={copy}>
-        {state === 'copied' ? 'Скопировано' : 'Скопировать для разработчика'}
-      </Button>
-      {state === 'failed' && errorText(clientError('COPY_FAILED'))}
+      <CopyButton text={lines.map(({ label, value }) => `${label}: ${value}`).join('\n')} />
     </Stack>
   );
+}
+
+/** Новая вкладка: на этой могут быть несохранённые данные. */
+function FailureLink({ number }: { number: string }) {
+  return <Link color="inherit" href={`/errors?request=${encodeURIComponent(number)}`} target="_blank" rel="noopener">{number}</Link>;
 }

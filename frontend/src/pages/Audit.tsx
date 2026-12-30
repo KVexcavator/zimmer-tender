@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react';
-import { Autocomplete, Box, Button, FormControlLabel, MenuItem, Paper, Stack, Switch, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography } from '@mui/material';
+import { Autocomplete, Box, Button, FormControlLabel, Paper, Stack, Switch, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography } from '@mui/material';
 import { ACTIONS, NO_FILTER, NUMBERED, OBJECTS, auditPath, detailLines, objectText } from '../audit';
 import type { AuditEvent, AuditFilter } from '../audit';
 import { ErrorAlert } from '../errors/ErrorAlert';
+import { Choice, DateField } from '../filters';
 import { formatTime } from '../time';
 import { useLoad, usePages } from '../useLoad';
 
@@ -91,8 +92,8 @@ function Filters({ filter, onChange }: { filter: AuditFilter; onChange: (filter:
           renderInput={(params) => <TextField {...params} label="Участник" />}
         />
         <Choice label="Действие" all="Все действия" options={ACTIONS} value={filter.action} onChange={(action) => set({ action })} />
-        <TextField type="date" size="small" label="С даты" value={filter.from} onChange={(e) => set({ from: e.target.value })} slotProps={{ inputLabel: { shrink: true } }} />
-        <TextField type="date" size="small" label="По дату" value={filter.to} onChange={(e) => set({ to: e.target.value })} slotProps={{ inputLabel: { shrink: true } }} />
+        <DateField label="С даты" value={filter.from} onChange={(from) => set({ from })} />
+        <DateField label="По дату" value={filter.to} onChange={(to) => set({ to })} />
         <Choice label="Объект" all="Все объекты" options={OBJECTS} value={filter.objectType} onChange={(objectType) => set({ objectType, objectId: '' })} />
         <TextField size="small" label="Номер объекта" disabled={!NUMBERED.includes(filter.objectType)} value={filter.objectId} onChange={(e) => set({ objectId: e.target.value })} />
       </Box>
@@ -104,16 +105,5 @@ function Filters({ filter, onChange }: { filter: AuditFilter; onChange: (filter:
         <Button onClick={() => onChange(NO_FILTER)}>Сбросить фильтры</Button>
       </Stack>
     </Stack>
-  );
-}
-
-type ChoiceProps = { label: string; all: string; options: Record<string, string>; value: string; onChange: (value: string) => void };
-
-function Choice({ label, all, options, value, onChange }: ChoiceProps) {
-  return (
-    <TextField select size="small" label={label} value={value} onChange={(e) => onChange(e.target.value)} slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}>
-      <MenuItem value="">{all}</MenuItem>
-      {Object.entries(options).map(([code, title]) => <MenuItem key={code} value={code}>{title}</MenuItem>)}
-    </TextField>
   );
 }
