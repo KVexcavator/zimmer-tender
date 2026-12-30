@@ -16,6 +16,7 @@ pub mod seed;
 pub mod server;
 pub mod storage;
 mod suppliers;
+mod system;
 
 use sqlx::PgPool;
 

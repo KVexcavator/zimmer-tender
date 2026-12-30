@@ -1,10 +1,15 @@
+use std::time::Duration;
+
 use aws_config::BehaviorVersion;
 use aws_sdk_s3::{
     Client, Config,
     config::{Credentials, Region},
     error::DisplayErrorContext,
-    operation::head_bucket::HeadBucketError,
+    operation::{create_bucket::CreateBucketError, head_bucket::HeadBucketError},
 };
+
+/// Сколько ждать ответа при проверке состояния.
+const CHECK_TIMEOUT: Duration = Duration::from_secs(3);
 
 #[derive(Clone)]
 pub struct Storage {
@@ -40,17 +45,18 @@ impl Storage {
                     .as_service_error()
                     .is_some_and(HeadBucketError::is_not_found) =>
             {
-                client
-                    .create_bucket()
-                    .bucket(bucket)
-                    .send()
-                    .await
-                    .map_err(|e| {
-                        format!(
-                            "cannot create S3 bucket {bucket}: {}",
-                            DisplayErrorContext(e)
-                        )
-                    })?;
+                let created = client.create_bucket().bucket(bucket).send().await;
+                if let Err(error) = created
+                    // Соседний процесс мог создать бакет между проверкой и созданием.
+                    && !error
+                        .as_service_error()
+                        .is_some_and(CreateBucketError::is_bucket_already_owned_by_you)
+                {
+                    return Err(format!(
+                        "cannot create S3 bucket {bucket}: {}",
+                        DisplayErrorContext(error)
+                    ));
+                }
             }
             Err(error) => {
                 return Err(format!(
@@ -64,5 +70,21 @@ impl Storage {
             client,
             bucket: bucket.to_string(),
         })
+    }
+
+    /// Отвечает ли хранилище и на месте ли бакет. Причина отказа остаётся в выводе контейнера.
+    pub async fn is_available(&self) -> bool {
+        let check = self.client.head_bucket().bucket(&self.bucket).send();
+        match tokio::time::timeout(CHECK_TIMEOUT, check).await {
+            Ok(Ok(_)) => true,
+            Ok(Err(error)) => {
+                tracing::warn!(cause = %DisplayErrorContext(error), "storage check failed");
+                false
+            }
+            Err(_) => {
+                tracing::warn!("storage check timed out");
+                false
+            }
+        }
     }
 }

@@ -1,6 +1,7 @@
 import { AppBar, Box, Button, Container, Toolbar, Typography } from '@mui/material';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
-import { ROLE_LABELS, menuFor } from './access';
+import { UserMenu } from './UserMenu';
+import { menuFor } from './access';
 import { ErrorAlert } from './errors/ErrorAlert';
 import { PageBoundary } from './errors/PageBoundary';
 import { LOGOUT_FAILED } from './errors/texts';
@@ -30,15 +31,7 @@ export function Layout() {
               </Button>
             ))}
           </Box>
-          {me && (
-            <>
-              <Typography variant="body2">{me.full_name} · {ROLE_LABELS[me.role]}</Typography>
-              {!me.must_change_password && (
-                <Button component={NavLink} to="/password" color="inherit">Сменить пароль</Button>
-              )}
-              <Button color="inherit" disabled={busy} onClick={() => run(logout())}>Выйти</Button>
-            </>
-          )}
+          {me && <UserMenu me={me} busy={busy} onLogout={() => run(logout())} />}
         </Toolbar>
       </AppBar>
       <Container maxWidth="md" sx={{ py: 4 }}>

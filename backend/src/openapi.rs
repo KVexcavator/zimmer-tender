@@ -25,6 +25,7 @@ use utoipa::{
         crate::admin::reset_password,
         crate::audit::list,
         crate::error_log::list,
+        crate::system::status,
     ),
     security(("bearer" = [])),
     modifiers(&SecuritySchemes)

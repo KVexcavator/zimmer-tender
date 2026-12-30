@@ -1,0 +1,113 @@
+import { useCallback, useEffect, useState } from 'react';
+import { Alert, Button, Chip, Link, Paper, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography } from '@mui/material';
+import { Link as RouterLink } from 'react-router-dom';
+import { api } from '../api';
+import { ErrorAlert } from '../errors/ErrorAlert';
+import { isFailure } from '../errors/appError';
+import type { AppError } from '../errors/appError';
+import { loadHealth, partsOf, partsOfHealth } from '../system';
+import type { Part, SystemStatus } from '../system';
+import { formatTime } from '../time';
+
+type Checked = { at: string; parts: Part[]; failures: number | null; error: AppError | null };
+
+async function check(): Promise<Checked> {
+  const result = await api<SystemStatus>('/api/admin/system');
+  const at = new Date().toISOString();
+  if (result.ok) return { at, parts: partsOf(result.body), failures: result.body.failures_last_day, error: null };
+  // Нет прав или сессии: состояние системы тут ни при чём.
+  const parts = isFailure(result.error) ? partsOfHealth(await loadHealth()) : [];
+  return { at, parts, failures: null, error: result.error };
+}
+
+export function System() {
+  const [checked, setChecked] = useState<Checked | null>(null);
+  const [busy, setBusy] = useState(true);
+
+  const reload = useCallback(async () => {
+    setBusy(true);
+    setChecked(await check());
+    setBusy(false);
+  }, []);
+  useEffect(() => { reload(); }, [reload]);
+
+  return (
+    <Stack spacing={2}>
+      <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center' }}>
+        <Typography variant="h5" component="h1">Состояние системы</Typography>
+        <Button disabled={busy} onClick={reload}>Проверить снова</Button>
+      </Stack>
+      {!checked && <Typography>Проверяем…</Typography>}
+      {checked && (
+        <>
+          {checked.parts.length > 0 && <Summary parts={checked.parts} />}
+          <Parts parts={checked.parts} />
+          {checked.failures !== null && (
+            <Typography>
+              Сбоев за последние 24 часа: {checked.failures}.{' '}
+              <Link component={RouterLink} to="/errors">Открыть журнал сбоев</Link>
+            </Typography>
+          )}
+          <ErrorAlert error={checked.error} />
+          <Typography variant="body2" color="text.secondary">Проверено {formatTime(checked.at)} (UTC+5)</Typography>
+        </>
+      )}
+    </Stack>
+  );
+}
+
+/** Для случая, когда не работает даже вход: показывает то, что известно без него. */
+export function HealthOnly() {
+  const [parts, setParts] = useState<Part[]>([]);
+  useEffect(() => {
+    let active = true;
+    loadHealth().then((health) => { if (active) setParts(partsOfHealth(health)); });
+    return () => { active = false; };
+  }, []);
+  return <Parts parts={parts} />;
+}
+
+function Summary({ parts }: { parts: Part[] }) {
+  const broken = parts.filter((part) => part.ok === false).map((part) => part.title.toLowerCase());
+  if (broken.length > 0) return <Alert severity="error">Не работает: {broken.join(', ')}</Alert>;
+  if (parts.some((part) => part.ok === null)) return <Alert severity="warning">Подробности сейчас недоступны</Alert>;
+  return <Alert severity="success">Всё работает</Alert>;
+}
+
+function Parts({ parts }: { parts: Part[] }) {
+  if (parts.length === 0) return null;
+  return (
+    <TableContainer component={Paper}>
+      <Table>
+        <TableHead>
+          <TableRow>
+            <TableCell>Часть системы</TableCell>
+            <TableCell>Состояние</TableCell>
+            <TableCell>Подробности</TableCell>
+          </TableRow>
+        </TableHead>
+        <TableBody>{parts.map((part) => <PartRow key={part.service} part={part} />)}</TableBody>
+      </Table>
+    </TableContainer>
+  );
+}
+
+function PartRow({ part: { title, ok, note, service } }: { part: Part }) {
+  return (
+    <TableRow>
+      <TableCell>{title}</TableCell>
+      <TableCell>
+        <Chip size="small" {...(ok === null ? { label: 'Неизвестно' } : ok ? { label: 'Работает', color: 'success' } : { label: 'Не работает', color: 'error' })} />
+      </TableCell>
+      <TableCell>
+        {note}
+        {ok === false && (
+          <Typography variant="body2" component="div">
+            Запустить: <code>docker compose up -d {service}</code><br />
+            Причина: <code>docker compose logs --tail 50 {service}</code>
+          </Typography>
+        )}
+      </TableCell>
+    </TableRow>
+  );
+}

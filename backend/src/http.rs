@@ -45,14 +45,7 @@ pub struct HealthResponse {
 )]
 pub async fn health(State(state): State<AppState>) -> (StatusCode, Json<HealthResponse>) {
     let db_ok = sqlx::query("SELECT 1").execute(&state.pool).await.is_ok();
-    let s3_ok = state
-        .storage
-        .client
-        .head_bucket()
-        .bucket(&state.storage.bucket)
-        .send()
-        .await
-        .is_ok();
+    let s3_ok = state.storage.is_available().await;
 
     if db_ok && s3_ok {
         (
@@ -155,6 +148,7 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/admin/audit", get(crate::audit::list))
         .route("/api/admin/errors", get(crate::error_log::list))
+        .route("/api/admin/system", get(crate::system::status))
         .route("/api/admin/users/{id}", patch(crate::admin::update_user))
         .route(
             "/api/admin/users/{id}/reset-password",

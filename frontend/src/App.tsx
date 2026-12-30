@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Container, Typography } from '@mui/material';
+import { Container, Stack, Typography } from '@mui/material';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { Layout } from './Layout';
 import { PAGES, access } from './access';
@@ -14,6 +14,7 @@ import { Password } from './pages/Password';
 import { Profile } from './pages/Profile';
 import { SupplierCard } from './pages/SupplierCard';
 import { Suppliers } from './pages/Suppliers';
+import { HealthOnly, System } from './pages/System';
 import { Users } from './pages/Users';
 import { useSession } from './session';
 
@@ -25,6 +26,7 @@ const ELEMENTS: Record<PagePath, ReactNode> = {
   '/users': <Users />,
   '/audit': <Audit />,
   '/errors': <Failures />,
+  '/status': <System />,
   '/password': <Password />,
 };
 
@@ -41,8 +43,18 @@ function Guard({ path }: { path: PagePath }) {
 
 export default function App() {
   const { loading, startError, connect } = useSession();
+  const { pathname } = useLocation();
   if (loading) return <Typography sx={{ p: 4 }}>Загрузка…</Typography>;
-  if (startError) return <Container maxWidth="sm" sx={{ py: 4 }}><ErrorAlert error={startError} onRetry={connect} /></Container>;
+  if (startError) {
+    return (
+      <Container maxWidth={pathname === '/status' ? 'md' : 'sm'} sx={{ py: 4 }}>
+        <Stack spacing={2}>
+          <ErrorAlert error={startError} onRetry={connect} />
+          {pathname === '/status' && <HealthOnly />}
+        </Stack>
+      </Container>
+    );
+  }
   return (
     <Routes>
       <Route element={<Layout />}>

@@ -280,6 +280,67 @@
         }
       }
     },
+    "/api/admin/system": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Подробное состояние системы",
+        "operationId": "status",
+        "responses": {
+          "200": {
+            "description": "Состояние каждой части",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Нет входа",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Недостаточно прав",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Поломка на сервере",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "База недоступна",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/admin/users": {
       "get": {
         "tags": [
@@ -2285,6 +2346,46 @@
           "user_name": {
             "type": "string",
             "description": "Имя и email того, кто зарегистрировал поставщика."
+          }
+        }
+      },
+      "SystemStatus": {
+        "type": "object",
+        "description": "Базы здесь нет среди проверок: без неё нельзя проверить права, и ответом будет `503`.",
+        "required": [
+          "app_version",
+          "db_version",
+          "storage_ok",
+          "scheduler_ok",
+          "failures_last_day"
+        ],
+        "properties": {
+          "app_version": {
+            "type": "string",
+            "description": "Версия приложения."
+          },
+          "db_version": {
+            "type": "string",
+            "description": "Версия PostgreSQL."
+          },
+          "failures_last_day": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Сколько сбоев записано за последние 24 часа."
+          },
+          "scheduler_ok": {
+            "type": "boolean"
+          },
+          "scheduler_seen_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Последняя отметка планировщика. Пусто, если он ещё не запускался."
+          },
+          "storage_ok": {
+            "type": "boolean"
           }
         }
       },

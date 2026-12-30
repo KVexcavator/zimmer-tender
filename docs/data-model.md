@@ -5,7 +5,7 @@
 ```
 users ─┬─1:1─ suppliers
        └─1:N─ refresh_tokens
-audit_log, error_log, login_attempts: без внешних ключей
+audit_log, error_log, login_attempts, service_heartbeats: без внешних ключей
 ```
 
 | Таблица | Что хранит | Важные правила |
@@ -16,6 +16,7 @@ audit_log, error_log, login_attempts: без внешних ключей
 | `login_attempts` | Email, IP и время неудачной попытки | По ним считается лимит входа |
 | `audit_log` | Время, автор, действие, объект, IP, подробности в JSON | Только добавление, см. [Журнал действий](audit-log.md) |
 | `error_log` | Номер обращения, время, источник, код, метод, адрес, пользователь, причина, версия | Удаление по сроку, см. [Ошибки и сбои](errors.md) |
+| `service_heartbeats` | Время последней отметки планировщика | По ней видно, жив ли он |
 
 ## Деньги
 
