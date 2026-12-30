@@ -154,7 +154,8 @@ fn with_ip(auth: &[(&'static str, String)]) -> Vec<(&'static str, String)> {
 
 #[sqlx::test(migrations = "./migrations")]
 async fn audit_events_are_all_recorded_without_secrets(pool: PgPool) {
-    let state = test_state(pool.clone()).await;
+    // API работает под той же ролью, что и в Docker: прав должно хватать на каждый запрос.
+    let state = test_state(crate::app_role::pool(&pool).await).await;
     let admin_id = insert_user(&pool, "events-admin@example.kz", "admin").await;
     let manager_id = insert_user(&pool, "events-manager@example.kz", "manager").await;
     let admin = with_ip(&bearer(&token(&state.jwt_secret, admin_id, "admin")));

@@ -31,8 +31,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     match cli.command {
         Commands::Migrate => {
-            let config = Config::from_env().map_err(std::io::Error::other)?;
-            let pool = db::connect(&config.database_url).await?;
+            let url = app::config::migration_database_url().map_err(std::io::Error::other)?;
+            let pool = db::connect(&url).await?;
             sqlx::migrate!("./migrations").run(&pool).await?;
             tracing::info!("database migrations completed");
         }

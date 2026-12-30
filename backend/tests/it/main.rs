@@ -1,6 +1,7 @@
 //! Все интеграционные тесты собираются в одну программу: так быстрее сборка.
 
 mod admin_users;
+mod app_role;
 mod audit_events;
 mod audit_guard;
 mod auth_extractor;
