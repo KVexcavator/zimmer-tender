@@ -25,28 +25,39 @@ pub async fn run(pool: &PgPool) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     }
 
+    // email, имя пользователя, компания, БИН, статус
     let suppliers = [
         (
             "accredited@example.kz",
             "АО Альфа Снаб",
-            "770100000001",
+            Some("АО Альфа Снаб"),
+            Some("770100000001"),
             "accredited",
         ),
         (
             "pending@example.kz",
             "ТОО Бета Сервис",
-            "770100000002",
+            Some("ТОО Бета Сервис"),
+            Some("770100000002"),
             "pending",
         ),
         (
             "rejected@example.kz",
             "ИП Гамма",
-            "770100000003",
+            Some("ИП Гамма"),
+            Some("770100000003"),
             "rejected",
+        ),
+        (
+            "incomplete@example.kz",
+            "Новый поставщик",
+            None,
+            None,
+            "incomplete",
         ),
     ];
 
-    for (email, name, bin, status) in suppliers {
+    for (email, full_name, name, bin, status) in suppliers {
         let user_id = sqlx::query(
             "INSERT INTO users (email,password_hash,full_name,role,is_active,must_change_password) \
              VALUES ($1,$2,$3,'supplier',true,false) \
@@ -55,7 +66,7 @@ pub async fn run(pool: &PgPool) -> Result<(), String> {
         )
         .bind(email)
         .bind(&password)
-        .bind(name)
+        .bind(full_name)
         .fetch_one(pool)
         .await
         .map_err(|e| e.to_string())?;

@@ -12,6 +12,6 @@
 
 Таблица `users` хранит email, пароль Argon2id, имя, роль и признак принудительной смены пароля.
 
-Таблица `suppliers` хранит профиль поставщика, 12-значный БИН и статус аккредитации `pending/accredited/rejected/blocked`.
+Таблица `suppliers` хранит профиль поставщика, 12-значный БИН и статус `incomplete/pending/accredited/rejected/blocked`. Регистрация создаёт профиль `incomplete` без названия и БИН. Во всех остальных статусах база требует оба поля (`suppliers_company_required`).
 
 Таблица `refresh_tokens` хранит SHA-256 хеш refresh-токена, family_id, срок действия, использование и отзыв. Исходные пароли и refresh-токены в журнал не записываются.

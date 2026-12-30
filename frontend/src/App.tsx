@@ -11,8 +11,6 @@ export default function App() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [fullName, setFullName] = useState('');
-  const [companyName, setCompanyName] = useState('');
-  const [bin, setBin] = useState('');
   const [supplierStatus, setSupplierStatus] = useState<string | null>(null);
 
   async function loadMe() {
@@ -31,7 +29,7 @@ export default function App() {
     const path = mode === 'login' ? '/api/auth/login' : '/api/auth/register';
     const body = mode === 'login'
       ? { email, password }
-      : { email, password, full_name: fullName, company_name: companyName, bin };
+      : { email, password, full_name: fullName };
     const result = await api<{ access_token?: string; role?: string; status?: string; message?: string }>(path, {
       method: 'POST',
       body: JSON.stringify(body),
@@ -41,7 +39,7 @@ export default function App() {
       return;
     }
     if (mode === 'register') {
-      setSupplierStatus(result.body?.status || 'pending');
+      setSupplierStatus(result.body?.status || 'incomplete');
       setMode('login');
     } else {
       setAccessToken(result.body?.access_token || null);
@@ -87,11 +85,7 @@ export default function App() {
                   <Button variant={mode === 'register' ? 'contained' : 'outlined'} onClick={() => setMode('register')}>Регистрация поставщика</Button>
                 </Stack>
                 {error && <Alert severity="error">{error}</Alert>}
-                {mode === 'register' && <>
-                  <TextField label="ФИО" value={fullName} onChange={(e) => setFullName(e.target.value)} />
-                  <TextField label="Название компании" value={companyName} onChange={(e) => setCompanyName(e.target.value)} />
-                  <TextField label="БИН" value={bin} onChange={(e) => setBin(e.target.value)} />
-                </>}
+                {mode === 'register' && <TextField label="ФИО" value={fullName} onChange={(e) => setFullName(e.target.value)} />}
                 <TextField label="Email" value={email} onChange={(e) => setEmail(e.target.value)} />
                 <TextField label="Пароль" type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
                 <Button variant="contained" onClick={submit}>{mode === 'login' ? 'Войти' : 'Зарегистрироваться'}</Button>

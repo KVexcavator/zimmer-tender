@@ -13,8 +13,8 @@ use sqlx::Row;
 #[derive(Serialize)]
 struct SupplierView {
     id: i64,
-    name: String,
-    bin: String,
+    name: Option<String>,
+    bin: Option<String>,
     address: String,
     phone: String,
     contact_person: String,
@@ -46,6 +46,14 @@ fn row_view(row: &sqlx::postgres::PgRow) -> Result<SupplierView, sqlx::Error> {
         contact_person: row.try_get("contact_person")?,
         status: row.try_get("status")?,
     })
+}
+
+fn database_error() -> Response {
+    (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        Json(serde_json::json!({"code":"DATABASE_ERROR","message":"database error"})),
+    )
+        .into_response()
 }
 
 pub async fn profile(State(state): State<AppState>, access: SupplierAccess) -> Response {
@@ -85,6 +93,15 @@ pub async fn update_profile(
     Json(body): Json<SupplierProfileUpdate>,
 ) -> Response {
     let user = access.0;
+    if body.name.trim().is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(
+                serde_json::json!({"code":"VALIDATION_ERROR","message":"company name is required"}),
+            ),
+        )
+            .into_response();
+    }
     if body.bin.len() != 12 || !body.bin.chars().all(|c| c.is_ascii_digit()) {
         return (StatusCode::BAD_REQUEST,Json(serde_json::json!({"code":"VALIDATION_ERROR","message":"BIN must contain 12 digits"}))).into_response();
     }
@@ -99,30 +116,44 @@ pub async fn update_profile(
                 .into_response();
         }
     };
-    let old_status: Option<String> = sqlx::query("SELECT status FROM suppliers WHERE user_id=$1")
-        .bind(user.id)
-        .fetch_optional(&mut *tx)
-        .await
-        .ok()
-        .flatten()
-        .and_then(|r| r.try_get("status").ok());
-    let pending =
-        old_status.as_deref() == Some("accredited") || old_status.as_deref() == Some("rejected");
-    let status = if pending {
-        "pending"
-    } else {
-        old_status.as_deref().unwrap_or("pending")
+    let old_status: String =
+        match sqlx::query_scalar("SELECT status FROM suppliers WHERE user_id=$1 FOR UPDATE")
+            .bind(user.id)
+            .fetch_optional(&mut *tx)
+            .await
+        {
+            Ok(Some(v)) => v,
+            Ok(None) => {
+                return (
+                StatusCode::NOT_FOUND,
+                Json(
+                    serde_json::json!({"code":"NOT_FOUND","message":"supplier profile not found"}),
+                ),
+            )
+                .into_response();
+            }
+            Err(_) => return database_error(),
+        };
+    let status = match old_status.as_str() {
+        "incomplete" | "accredited" | "rejected" => "pending",
+        other => other,
     };
     let result=sqlx::query("UPDATE suppliers SET name=$1,bin=$2,address=$3,phone=$4,contact_person=$5,status=$6,decision_reason=NULL,decided_by=NULL,decided_at=NULL WHERE user_id=$7")
         .bind(body.name.trim()).bind(body.bin.trim()).bind(body.address.unwrap_or_default()).bind(body.phone.unwrap_or_default()).bind(body.contact_person.unwrap_or_default()).bind(status).bind(user.id).execute(&mut *tx).await;
-    if result.is_err() {
-        return (
-            StatusCode::CONFLICT,
-            Json(serde_json::json!({"code":"CONFLICT","message":"BIN already exists"})),
-        )
-            .into_response();
+    match result {
+        Ok(_) => {}
+        Err(sqlx::Error::Database(e)) if e.is_unique_violation() => {
+            return (
+                StatusCode::CONFLICT,
+                Json(serde_json::json!({"code":"CONFLICT","message":"BIN already exists"})),
+            )
+                .into_response();
+        }
+        Err(_) => return database_error(),
     }
-    tx.commit().await.ok();
+    if tx.commit().await.is_err() {
+        return database_error();
+    }
     if let Ok(mut conn) = state.pool.acquire().await {
         let _ = crate::audit::record(
             &mut conn,
@@ -152,15 +183,10 @@ pub async fn list_suppliers(
     .fetch_all(&state.pool)
     .await;
     match rows {
-        Ok(rows) => {
-            let mut out = Vec::new();
-            for row in rows {
-                if let Ok(v) = row_view(&row) {
-                    out.push(v)
-                }
-            }
-            (StatusCode::OK, Json(out)).into_response()
-        }
+        Ok(rows) => match rows.iter().map(row_view).collect::<Result<Vec<_>, _>>() {
+            Ok(out) => (StatusCode::OK, Json(out)).into_response(),
+            Err(_) => database_error(),
+        },
         Err(_) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(serde_json::json!({"code":"DATABASE_ERROR","message":"database unavailable"})),

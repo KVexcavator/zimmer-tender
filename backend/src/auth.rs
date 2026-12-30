@@ -53,8 +53,6 @@ pub struct RegisterRequest {
     pub email: String,
     pub password: String,
     pub full_name: String,
-    pub company_name: String,
-    pub bin: String,
 }
 
 #[derive(Deserialize)]
@@ -123,11 +121,11 @@ pub async fn register(
             ),
         ));
     }
-    if body.bin.len() != 12 || !body.bin.chars().all(|c| c.is_ascii_digit()) {
+    if body.email.trim().is_empty() || body.full_name.trim().is_empty() {
         return Err((
             StatusCode::BAD_REQUEST,
             Json(
-                serde_json::json!({"code":"VALIDATION_ERROR","message":"BIN must contain 12 digits"}),
+                serde_json::json!({"code":"VALIDATION_ERROR","message":"email and full_name are required"}),
             ),
         ));
     }
@@ -156,9 +154,7 @@ pub async fn register(
         Err(sqlx::Error::Database(e)) if e.is_unique_violation() => {
             return Err((
                 StatusCode::CONFLICT,
-                Json(
-                    serde_json::json!({"code":"CONFLICT","message":"email or BIN already exists"}),
-                ),
+                Json(serde_json::json!({"code":"CONFLICT","message":"email already exists"})),
             ));
         }
         Err(_) => {
@@ -168,18 +164,14 @@ pub async fn register(
             ));
         }
     };
-    sqlx::query("INSERT INTO suppliers (user_id,name,bin,status) VALUES ($1,$2,$3,'pending')")
+    sqlx::query("INSERT INTO suppliers (user_id,status) VALUES ($1,'incomplete')")
         .bind(user_id)
-        .bind(body.company_name.trim())
-        .bind(body.bin.trim())
         .execute(&mut *tx)
         .await
         .map_err(|_| {
             (
-                StatusCode::CONFLICT,
-                Json(
-                    serde_json::json!({"code":"CONFLICT","message":"email or BIN already exists"}),
-                ),
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"code":"DATABASE_ERROR","message":"database error"})),
             )
         })?;
     tx.commit().await.map_err(|_| {
@@ -193,12 +185,12 @@ pub async fn register(
         Some(user_id),
         "supplier.register",
         ip(&headers).as_deref(),
-        serde_json::json!({"supplier":"pending"}),
+        serde_json::json!({"supplier":"incomplete"}),
     )
     .await;
     Ok((
         StatusCode::CREATED,
-        Json(serde_json::json!({"id":user_id,"status":"pending"})),
+        Json(serde_json::json!({"id":user_id,"status":"incomplete"})),
     )
         .into_response())
 }
