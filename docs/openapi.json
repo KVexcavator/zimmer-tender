@@ -302,6 +302,16 @@
               }
             }
           },
+          "400": {
+            "description": "Неверный номер в адресе",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Нет действующего токена",
             "content": {
@@ -1066,6 +1076,16 @@
               }
             }
           },
+          "400": {
+            "description": "Неверный номер в адресе",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Нет действующего токена",
             "content": {
@@ -1277,6 +1297,11 @@
         "type": "string",
         "description": "Коды ошибок. Новый код добавляется здесь и попадает в `docs/openapi.json`.",
         "enum": [
+          "BAD_REQUEST",
+          "PAYLOAD_TOO_LARGE",
+          "UNSUPPORTED_MEDIA_TYPE",
+          "ROUTE_NOT_FOUND",
+          "METHOD_NOT_ALLOWED",
           "VALIDATION_ERROR",
           "NO_CHANGES",
           "INVALID_CURRENT_PASSWORD",

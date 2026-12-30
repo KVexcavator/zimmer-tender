@@ -5,12 +5,14 @@ pub mod config;
 pub mod db;
 mod error;
 pub mod error_log;
+mod extract;
 pub mod http;
 #[expect(dead_code, reason = "деньги нужны закупкам, их ещё нет")]
 mod money;
 pub mod openapi;
 pub mod scheduler;
 pub mod seed;
+pub mod server;
 pub mod storage;
 mod suppliers;
 

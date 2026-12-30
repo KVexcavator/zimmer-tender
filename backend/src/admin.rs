@@ -1,9 +1,10 @@
 use crate::AppState;
 use crate::auth::AdminAccess;
 use crate::error::{ApiError, ErrorCode, ErrorResponse, FieldCode, FieldErrors};
+use crate::extract::{ApiJson, ApiPath};
 use axum::{
     Json,
-    extract::{Path, State},
+    extract::State,
     http::{HeaderMap, StatusCode, header},
     response::IntoResponse,
 };
@@ -115,7 +116,7 @@ pub async fn create_user(
     State(state): State<AppState>,
     headers: HeaderMap,
     access: AdminAccess,
-    Json(body): Json<CreateUserRequest>,
+    ApiJson(body): ApiJson<CreateUserRequest>,
 ) -> Result<(StatusCode, Json<UserView>), ApiError> {
     let admin = access.0;
     let mut errors = FieldErrors::default();
@@ -175,8 +176,8 @@ pub async fn update_user(
     State(state): State<AppState>,
     headers: HeaderMap,
     access: AdminAccess,
-    Path(id): Path<i64>,
-    Json(body): Json<UpdateUserRequest>,
+    ApiPath(id): ApiPath<i64>,
+    ApiJson(body): ApiJson<UpdateUserRequest>,
 ) -> Result<Json<UserView>, ApiError> {
     let admin = access.0;
     let email = body.email.map(|v| v.trim().to_lowercase());
@@ -262,6 +263,7 @@ pub async fn update_user(
     summary = "Сброс пароля",
     params(("id" = i64, Path, description = "Пользователь")),
     responses(
+        (status = 400, description = "Неверный номер в адресе", body = ErrorResponse),
         (status = 200, description = "Временный пароль", body = TemporaryPasswordResponse),
         (status = 401, description = "Нет действующего токена", body = ErrorResponse),
         (status = 403, description = "Роль не разрешена или нужно сменить пароль", body = ErrorResponse),
@@ -275,7 +277,7 @@ pub async fn reset_password(
     State(state): State<AppState>,
     headers: HeaderMap,
     access: AdminAccess,
-    Path(id): Path<i64>,
+    ApiPath(id): ApiPath<i64>,
 ) -> Result<impl IntoResponse, ApiError> {
     let admin = access.0;
     if admin.id == id {

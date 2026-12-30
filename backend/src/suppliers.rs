@@ -1,11 +1,8 @@
 use crate::AppState;
 use crate::auth::{ManagerAccess, ManagerOrAdminAccess, SupplierAccess};
 use crate::error::{ApiError, ErrorCode, ErrorResponse, FieldCode, FieldErrors};
-use axum::{
-    Json,
-    extract::{Path, State},
-    http::HeaderMap,
-};
+use crate::extract::{ApiJson, ApiPath};
+use axum::{Json, extract::State, http::HeaderMap};
 
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -102,7 +99,7 @@ pub async fn update_profile(
     State(state): State<AppState>,
     headers: HeaderMap,
     access: SupplierAccess,
-    Json(body): Json<SupplierProfileUpdate>,
+    ApiJson(body): ApiJson<SupplierProfileUpdate>,
 ) -> Result<Json<SupplierStatusResponse>, ApiError> {
     let user = access.0;
     let mut errors = FieldErrors::default();
@@ -193,6 +190,7 @@ pub async fn list_suppliers(
     summary = "Карточка поставщика",
     params(("id" = i64, Path, description = "Поставщик")),
     responses(
+        (status = 400, description = "Неверный номер в адресе", body = ErrorResponse),
         (status = 200, description = "Поставщик", body = SupplierView),
         (status = 401, description = "Нет действующего токена", body = ErrorResponse),
         (status = 403, description = "Роль не разрешена или нужно сменить пароль", body = ErrorResponse),
@@ -204,7 +202,7 @@ pub async fn list_suppliers(
 pub async fn supplier_detail(
     State(state): State<AppState>,
     _access: ManagerOrAdminAccess,
-    Path(id): Path<i64>,
+    ApiPath(id): ApiPath<i64>,
 ) -> Result<Json<SupplierView>, ApiError> {
     let supplier: Option<SupplierView> = sqlx::query_as(concat!(select_view!(), " WHERE s.id=$1"))
         .bind(id)
@@ -235,8 +233,8 @@ pub async fn decide(
     State(state): State<AppState>,
     headers: HeaderMap,
     access: ManagerAccess,
-    Path(id): Path<i64>,
-    Json(body): Json<SupplierDecision>,
+    ApiPath(id): ApiPath<i64>,
+    ApiJson(body): ApiJson<SupplierDecision>,
 ) -> Result<Json<SupplierStatusResponse>, ApiError> {
     let user = access.0;
     let reason = body.reason.trim();

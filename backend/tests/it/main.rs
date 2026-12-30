@@ -21,6 +21,7 @@ mod login_attempts;
 mod openapi;
 mod password_reset;
 mod refresh_rotation;
+mod request_errors;
 mod role_matrix;
 mod seed;
 mod supplier_registration;

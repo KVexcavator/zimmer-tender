@@ -13,6 +13,11 @@ use utoipa::ToSchema;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum ErrorCode {
+    BadRequest,
+    PayloadTooLarge,
+    UnsupportedMediaType,
+    RouteNotFound,
+    MethodNotAllowed,
     ValidationError,
     NoChanges,
     InvalidCurrentPassword,
@@ -39,14 +44,20 @@ pub enum ErrorCode {
 impl ErrorCode {
     pub fn status(self) -> StatusCode {
         match self {
-            Self::ValidationError | Self::NoChanges | Self::InvalidCurrentPassword => {
-                StatusCode::BAD_REQUEST
-            }
+            Self::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
+            Self::UnsupportedMediaType => StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            Self::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
+            Self::BadRequest
+            | Self::ValidationError
+            | Self::NoChanges
+            | Self::InvalidCurrentPassword => StatusCode::BAD_REQUEST,
             Self::Unauthorized | Self::AccountDisabled | Self::InvalidCredentials => {
                 StatusCode::UNAUTHORIZED
             }
             Self::Forbidden | Self::PasswordChangeRequired => StatusCode::FORBIDDEN,
-            Self::UserNotFound | Self::SupplierNotFound => StatusCode::NOT_FOUND,
+            Self::RouteNotFound | Self::UserNotFound | Self::SupplierNotFound => {
+                StatusCode::NOT_FOUND
+            }
             Self::EmailTaken
             | Self::BinTaken
             | Self::CannotDisableSelf
@@ -64,6 +75,11 @@ impl ErrorCode {
     // TODO(2.6, пункт 5): тексты переезжают на фронт, сервер отдаёт только коды.
     fn message(self) -> &'static str {
         match self {
+            Self::BadRequest => "Запрос составлен неверно, проверьте данные",
+            Self::PayloadTooLarge => "Слишком много данных в одном запросе",
+            Self::UnsupportedMediaType => "Такой формат данных не поддерживается",
+            Self::RouteNotFound => "Такого адреса нет",
+            Self::MethodNotAllowed => "Это действие здесь недоступно",
             Self::ValidationError => "Проверьте заполнение полей",
             Self::NoChanges => "Нет изменений",
             Self::InvalidCurrentPassword => "Неверный текущий пароль",

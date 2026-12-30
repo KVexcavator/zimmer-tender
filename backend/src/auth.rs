@@ -16,6 +16,7 @@ use uuid::Uuid;
 use crate::AppState;
 use crate::error::{ApiError, ErrorCode, ErrorResponse, FieldCode, FieldErrors};
 use crate::error_log::RequestContext;
+use crate::extract::ApiJson;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Claims {
@@ -157,7 +158,7 @@ async fn audit(
 pub async fn register(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Json(body): Json<RegisterRequest>,
+    ApiJson(body): ApiJson<RegisterRequest>,
 ) -> Result<(StatusCode, Json<RegisterResponse>), ApiError> {
     let mut errors = FieldErrors::default();
     errors.email(&body.email);
@@ -210,7 +211,7 @@ pub async fn register(
 pub async fn login(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Json(body): Json<Credentials>,
+    ApiJson(body): ApiJson<Credentials>,
 ) -> Result<Response, ApiError> {
     let email = body.email.trim().to_lowercase();
     let client_ip = ip(&headers).unwrap_or_else(|| "unknown".to_string());
@@ -290,7 +291,7 @@ pub async fn password(
     State(state): State<AppState>,
     headers: HeaderMap,
     user: AuthenticatedUser,
-    Json(body): Json<PasswordRequest>,
+    ApiJson(body): ApiJson<PasswordRequest>,
 ) -> Result<Json<OkResponse>, ApiError> {
     // Подбор текущего пароля ограничен тем же счётчиком, что и вход.
     let email = user.email.to_lowercase();

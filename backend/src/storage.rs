@@ -2,6 +2,8 @@ use aws_config::BehaviorVersion;
 use aws_sdk_s3::{
     Client, Config,
     config::{Credentials, Region},
+    error::DisplayErrorContext,
+    operation::head_bucket::HeadBucketError,
 };
 
 #[derive(Clone)]
@@ -33,13 +35,28 @@ impl Storage {
 
         match client.head_bucket().bucket(bucket).send().await {
             Ok(_) => {}
-            Err(_) => {
+            Err(error)
+                if error
+                    .as_service_error()
+                    .is_some_and(HeadBucketError::is_not_found) =>
+            {
                 client
                     .create_bucket()
                     .bucket(bucket)
                     .send()
                     .await
-                    .map_err(|e| e.to_string())?;
+                    .map_err(|e| {
+                        format!(
+                            "cannot create S3 bucket {bucket}: {}",
+                            DisplayErrorContext(e)
+                        )
+                    })?;
+            }
+            Err(error) => {
+                return Err(format!(
+                    "cannot open S3 bucket {bucket} at {endpoint}: {}",
+                    DisplayErrorContext(error)
+                ));
             }
         }
 

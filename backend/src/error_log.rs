@@ -7,7 +7,7 @@ use std::{
 
 use chrono::{DateTime, Utc};
 use sqlx::PgPool;
-use tokio::sync::mpsc;
+use tokio::{sync::mpsc, task::JoinHandle};
 use uuid::Uuid;
 
 use crate::error::{ErrorCode, is_unavailable};
@@ -72,13 +72,18 @@ pub struct ErrorLog {
 impl ErrorLog {
     /// Запускает фоновую запись. Она заканчивается, когда удалена последняя копия `ErrorLog`.
     pub fn start(pool: PgPool) -> Self {
+        Self::start_with_writer(pool).0
+    }
+
+    /// То же, но отдаёт и задачу записи: при остановке её нужно дождаться.
+    pub fn start_with_writer(pool: PgPool) -> (Self, JoinHandle<()>) {
         let (queue, mut failures) = mpsc::channel(QUEUE_SIZE);
-        tokio::spawn(async move {
+        let writer = tokio::spawn(async move {
             while let Some(failure) = failures.recv().await {
                 save(&pool, &failure).await;
             }
         });
-        Self { queue }
+        (Self { queue }, writer)
     }
 
     pub fn request_failed(&self, request: &RequestContext, code: ErrorCode, cause: &str) {

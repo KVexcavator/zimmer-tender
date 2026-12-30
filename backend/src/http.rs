@@ -2,8 +2,8 @@ use std::{any::Any, sync::Arc};
 
 use axum::{
     Json, Router,
-    extract::{Request, State},
-    http::{HeaderValue, StatusCode},
+    extract::{DefaultBodyLimit, Request, State},
+    http::{HeaderValue, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{get, patch, post},
@@ -14,7 +14,7 @@ use utoipa::{OpenApi, ToSchema};
 
 use crate::{
     AppState,
-    error::ApiError,
+    error::{ApiError, ErrorCode},
     error_log::{ErrorLog, RequestContext},
     storage::Storage,
 };
@@ -101,7 +101,11 @@ async fn report_failure(
         if status.is_server_error() {
             errors.request_failed(&context, error.code(), error.cause());
         }
+        let allow = response.headers_mut().remove(header::ALLOW);
         response = (status, Json(error.body(&context.id))).into_response();
+        if let Some(allow) = allow {
+            response.headers_mut().insert(header::ALLOW, allow);
+        }
     }
     if let Ok(id) = HeaderValue::from_str(&context.id) {
         response.headers_mut().insert("x-request-id", id);
@@ -117,6 +121,9 @@ fn panic_response(panic: Box<dyn Any + Send>) -> Response {
         .unwrap_or("неизвестная причина");
     ApiError::internal(format!("паника: {text}")).into_response()
 }
+
+/// Формы маленькие. Лимит меньше, чем у nginx (1 МБ), чтобы ответ был в общем формате.
+const BODY_LIMIT: usize = 256 * 1024;
 
 pub fn router(state: AppState) -> Router {
     let errors = state.errors.clone();
@@ -151,6 +158,9 @@ pub fn router(state: AppState) -> Router {
             "/api/admin/users/{id}/reset-password",
             post(crate::admin::reset_password),
         )
+        .fallback(async || ApiError::from(ErrorCode::RouteNotFound))
+        .method_not_allowed_fallback(async || ApiError::from(ErrorCode::MethodNotAllowed))
+        .layer(DefaultBodyLimit::max(BODY_LIMIT))
         .with_state(state);
     handle_failures(routes, errors)
 }
