@@ -47,6 +47,23 @@ export const theme = createTheme({
       },
     },
     MuiTableRow: { styleOverrides: { root: { 'tbody &:last-child > td': { borderBottom: 0 } } } },
+    MuiListItemButton: {
+      styleOverrides: {
+        root: ({ theme }) => ({
+          borderRadius: 12,
+          padding: '4px 12px',
+          marginBlock: 1,
+          '&.Mui-selected, &.Mui-selected:hover': {
+            backgroundColor: TONES.info.background,
+            color: TONES.info.text,
+            '& .MuiListItemIcon-root': { color: 'inherit' },
+            '& .MuiListItemText-primary': { fontWeight: 600 },
+          },
+          '&.Mui-focusVisible': { outline: `2px solid ${theme.palette.primary.main}`, outlineOffset: -2 },
+        }),
+      },
+    },
+    MuiListItemIcon: { styleOverrides: { root: { minWidth: 38 } } },
     MuiOutlinedInput: { styleOverrides: { root: ({ theme }) => ({ backgroundColor: theme.palette.background.paper }) } },
     MuiDialog: { styleOverrides: { paper: { borderRadius: 18 } } },
     MuiDialogTitle: { styleOverrides: { root: { fontWeight: 600 } } },

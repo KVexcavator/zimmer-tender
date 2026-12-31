@@ -15,7 +15,7 @@ const EVERYONE: Role[] = ['admin', 'manager', 'expert', 'approver', 'supplier'];
 
 /**
  * Единственный список защищённых страниц: из него строятся и меню, и проверка доступа.
- * `menu`: пункт меню, страница вне меню или название раскрывающегося раздела.
+ * `menu`: пункт меню, страница вне меню или название раздела меню.
  */
 export const PAGES = [
   { path: '/', title: 'Главная', roles: EVERYONE, menu: true },
@@ -44,8 +44,10 @@ export function access(me: Me | null, path: string): Access {
   return roles.includes(me.role) ? 'ok' : 'forbidden';
 }
 
-type Item = { path: PagePath; title: string };
-export type MenuEntry = (Item & { pages?: undefined }) | { title: string; pages: Item[] };
+/** Страницы, у которых есть пункт меню. */
+export type MenuPath = Exclude<(typeof PAGES)[number], { menu: false }>['path'];
+export type MenuItem = { path: MenuPath; title: string };
+export type MenuEntry = (MenuItem & { pages?: undefined }) | { title: string; pages: MenuItem[] };
 
 /** Меню роли: отдельные страницы и разделы. Раздел стоит на месте своей первой страницы. */
 export function menuFor(me: Me | null): MenuEntry[] {

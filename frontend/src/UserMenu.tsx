@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Button, Menu, MenuItem, Typography } from '@mui/material';
+import ExpandMore from '@mui/icons-material/ExpandMore';
+import { Box, Button, Menu, MenuItem, Typography } from '@mui/material';
 import { Link } from 'react-router-dom';
 import { ROLE_LABELS } from './access';
 import type { Me } from './api';
@@ -17,10 +18,13 @@ export function UserMenu({ me, busy, onLogout }: Props) {
         aria-haspopup="menu"
         aria-expanded={anchor !== null}
         onClick={(e) => setAnchor(e.currentTarget)}
-        sx={{ display: 'block', textAlign: 'right', textTransform: 'none', lineHeight: 1.3 }}
+        endIcon={<ExpandMore />}
+        sx={{ textAlign: 'right', lineHeight: 1.3 }}
       >
-        {me.full_name} ▾
-        <Typography variant="caption" component="div">{ROLE_LABELS[me.role]}</Typography>
+        <Box>
+          {me.full_name}
+          <Typography variant="caption" component="div" color="textSecondary">{ROLE_LABELS[me.role]}</Typography>
+        </Box>
       </Button>
       <Menu anchorEl={anchor} open={anchor !== null} onClose={close}>
         {!me.must_change_password && <MenuItem component={Link} to="/password" onClick={close}>Сменить пароль</MenuItem>}
