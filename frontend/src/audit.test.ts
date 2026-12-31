@@ -23,6 +23,7 @@ it('подробности показывают словами только то
   })).toEqual(['Роль: Менеджер закупок → Эксперт комиссии', 'Активен: да → нет', 'decision_note: как есть']);
   expect(detailLines({ status: { from: 'pending', to: 'accredited' }, reason: 'Документы в порядке' }))
     .toEqual(['Статус: На проверке → Аккредитован', 'Причина: Документы в порядке']);
+  expect(detailLines({ min_days: { from: 7, to: 10 }, max_file_mb: { from: 20, to: 20 } })).toEqual(['Минимальный срок приёма, дней: 7 → 10']);
   expect(detailLines({})).toEqual([]);
 });
 

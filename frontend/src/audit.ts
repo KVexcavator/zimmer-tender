@@ -1,4 +1,5 @@
 import { ROLE_LABELS } from './access';
+import { SETTINGS, SETTING_NAMES } from './settings';
 import { STATUSES } from './supplier';
 import { setPeriod } from './time';
 
@@ -33,6 +34,7 @@ export const ACTIONS: Record<string, string> = {
   'supplier.decision': 'Решение по аккредитации',
   'tender_type.create': 'Создание типа тендера',
   'tender_type.update': 'Изменение типа тендера',
+  'settings.update': 'Изменение настроек площадки',
 };
 
 export const OBJECTS: Record<string, string> = {
@@ -42,6 +44,7 @@ export const OBJECTS: Record<string, string> = {
   user: 'Пользователь',
   supplier: 'Поставщик',
   tender_type: 'Тип тендера',
+  settings: 'Настройки площадки',
 };
 
 /** Объекты, у которых есть номер. */
@@ -68,6 +71,7 @@ const DETAILS: Record<string, string> = {
   company_changed: 'Название или БИН изменены',
   method: 'Метод',
   actual_role: 'Роль',
+  ...Object.fromEntries(SETTING_NAMES.map((name) => [name, SETTINGS[name].title])),
 };
 
 function valueText(value: unknown): string {

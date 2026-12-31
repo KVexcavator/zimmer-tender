@@ -47,6 +47,8 @@ pub enum AuditAction {
     TenderTypeCreate,
     #[serde(rename = "tender_type.update")]
     TenderTypeUpdate,
+    #[serde(rename = "settings.update")]
+    SettingsUpdate,
 }
 
 impl fmt::Display for AuditAction {
@@ -66,6 +68,8 @@ pub enum AuditObject {
     User,
     Supplier,
     TenderType,
+    /// Настройки площадки, они одни на всю систему.
+    Settings,
 }
 
 impl fmt::Display for AuditObject {

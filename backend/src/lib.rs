@@ -17,6 +17,7 @@ pub mod openapi;
 pub mod scheduler;
 pub mod seed;
 pub mod server;
+mod settings;
 pub mod storage;
 mod suppliers;
 mod system;

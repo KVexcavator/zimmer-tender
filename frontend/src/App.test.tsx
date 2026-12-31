@@ -40,6 +40,7 @@ const EXPECTED: Record<string, Role[]> = {
   '/users': ['admin'],
   '/tender-types': ['admin'],
   '/tender-types/:id': ['admin'],
+  '/settings': ['admin'],
   '/audit': ['admin'],
   '/errors': ['admin'],
   '/status': ['admin'],
@@ -90,13 +91,14 @@ describe('доступ к страницам', () => {
 
 describe('меню', () => {
   it.each([
-    ['admin', ['Главная', 'Поставщики', 'Пользователи', 'Типы тендеров', 'Журнал', 'Сбои', 'Состояние']],
+    ['admin', ['Главная', 'Поставщики', 'Пользователи', 'Настройка: Типы тендеров, Настройки площадки', 'Система: Журнал, Сбои, Состояние']],
     ['manager', ['Главная', 'Поставщики']],
     ['expert', ['Главная']],
     ['approver', ['Главная']],
     ['supplier', ['Главная', 'Мой профиль']],
   ] as [Role, string[]][])('%s', (role, titles) => {
-    expect(menuFor(user(role)).map((page) => page.title)).toEqual(titles);
+    const shown = menuFor(user(role)).map(({ title, pages }) => (pages ? `${title}: ${pages.map((page) => page.title).join(', ')}` : title));
+    expect(shown).toEqual(titles);
   });
 });
 

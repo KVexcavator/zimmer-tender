@@ -13,20 +13,24 @@ export const ROLE_LABELS: Record<Role, string> = {
 
 const EVERYONE: Role[] = ['admin', 'manager', 'expert', 'approver', 'supplier'];
 
-/** Единственный список защищённых страниц: из него строятся и меню, и проверка доступа. */
+/**
+ * Единственный список защищённых страниц: из него строятся и меню, и проверка доступа.
+ * `menu`: пункт меню, страница вне меню или название раскрывающегося раздела.
+ */
 export const PAGES = [
   { path: '/', title: 'Главная', roles: EVERYONE, menu: true },
   { path: '/profile', title: 'Мой профиль', roles: ['supplier'], menu: true },
   { path: '/suppliers', title: 'Поставщики', roles: ['manager', 'admin'], menu: true },
   { path: '/suppliers/:id', title: 'Карточка поставщика', roles: ['manager', 'admin'], menu: false },
   { path: '/users', title: 'Пользователи', roles: ['admin'], menu: true },
-  { path: '/tender-types', title: 'Типы тендеров', roles: ['admin'], menu: true },
+  { path: '/tender-types', title: 'Типы тендеров', roles: ['admin'], menu: 'Настройка' },
   { path: '/tender-types/:id', title: 'Тип тендера', roles: ['admin'], menu: false },
-  { path: '/audit', title: 'Журнал', roles: ['admin'], menu: true },
-  { path: '/errors', title: 'Сбои', roles: ['admin'], menu: true },
-  { path: '/status', title: 'Состояние', roles: ['admin'], menu: true },
+  { path: '/settings', title: 'Настройки площадки', roles: ['admin'], menu: 'Настройка' },
+  { path: '/audit', title: 'Журнал', roles: ['admin'], menu: 'Система' },
+  { path: '/errors', title: 'Сбои', roles: ['admin'], menu: 'Система' },
+  { path: '/status', title: 'Состояние', roles: ['admin'], menu: 'Система' },
   { path: '/password', title: 'Смена пароля', roles: EVERYONE, menu: false },
-] as const satisfies readonly { path: string; title: string; roles: readonly Role[]; menu: boolean }[];
+] as const satisfies readonly { path: string; title: string; roles: readonly Role[]; menu: boolean | string }[];
 
 export type PagePath = (typeof PAGES)[number]['path'];
 export type Access = 'ok' | 'login' | 'password' | 'forbidden';
@@ -39,6 +43,21 @@ export function access(me: Me | null, path: string): Access {
   return roles.includes(me.role) ? 'ok' : 'forbidden';
 }
 
-export function menuFor(me: Me | null) {
-  return PAGES.filter((page) => page.menu && access(me, page.path) === 'ok');
+type Item = { path: PagePath; title: string };
+export type MenuEntry = (Item & { pages?: undefined }) | { title: string; pages: Item[] };
+
+/** Меню роли: отдельные страницы и разделы. Раздел стоит на месте своей первой страницы. */
+export function menuFor(me: Me | null): MenuEntry[] {
+  const entries: MenuEntry[] = [];
+  for (const { path, title, menu } of PAGES) {
+    if (!menu || access(me, path) !== 'ok') continue;
+    if (menu === true) {
+      entries.push({ path, title });
+      continue;
+    }
+    const group = entries.find((entry) => entry.pages && entry.title === menu);
+    if (group?.pages) group.pages.push({ path, title });
+    else entries.push({ title: menu, pages: [{ path, title }] });
+  }
+  return entries;
 }

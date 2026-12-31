@@ -6,7 +6,7 @@
 users ─┬─1:1─ suppliers
        └─1:N─ refresh_tokens
 tender_types ─1:N─ tender_type_versions
-audit_log, error_log, login_attempts, service_heartbeats: без внешних ключей
+audit_log, error_log, login_attempts, service_heartbeats, platform_settings: без внешних ключей
 ```
 
 | Таблица | Что хранит | Важные правила |
@@ -19,6 +19,7 @@ audit_log, error_log, login_attempts, service_heartbeats: без внешних 
 | `error_log` | Номер обращения, время, источник, код, метод, адрес, пользователь, причина, версия | Удаление по сроку, см. [Ошибки и сбои](errors.md) |
 | `tender_types` | Название, активность, номер текущей версии | Название уникально без учёта регистра. Не удаляются |
 | `tender_type_versions` | Настройка типа в JSON, автор и время | Только добавление, см. [Типы тендеров](tender-types.md) |
+| `platform_settings` | [Настройки площадки](settings.md) и номер правки | Всегда одна строка, границы проверяет база |
 | `service_heartbeats` | Время последней отметки планировщика | По ней видно, жив ли он |
 
 ## Деньги

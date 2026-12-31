@@ -39,6 +39,7 @@ pub enum ErrorCode {
     TenderTypeNotFound,
     TenderTypeChanged,
     TenderTypeTitleTaken,
+    SettingsChanged,
     TooManyAttempts,
     InternalError,
     ServiceUnavailable,
@@ -71,7 +72,8 @@ impl ErrorCode {
             | Self::ProfileBlocked
             | Self::StatusChanged
             | Self::TenderTypeChanged
-            | Self::TenderTypeTitleTaken => StatusCode::CONFLICT,
+            | Self::TenderTypeTitleTaken
+            | Self::SettingsChanged => StatusCode::CONFLICT,
             Self::TooManyAttempts => StatusCode::TOO_MANY_REQUESTS,
             Self::InternalError => StatusCode::INTERNAL_SERVER_ERROR,
             Self::ServiceUnavailable => StatusCode::SERVICE_UNAVAILABLE,
@@ -106,6 +108,9 @@ pub enum FieldCode {
     /// Переторжка раньше коммерческого этапа.
     RebidOrder,
     DaysRange,
+    ExtensionRange,
+    ParticipantsRange,
+    FileSizeRange,
     /// У этапа не бывает критериев.
     NotScored,
     WeightRange,
@@ -136,6 +141,9 @@ impl FieldCode {
             Self::BinFormat => BTreeMap::from([("length", crate::suppliers::BIN_LENGTH)]),
             Self::TooShort => BTreeMap::from([("min", crate::auth::PASSWORD_MIN_CHARS)]),
             Self::DaysRange => range(crate::tender_stages::DAYS_MAX),
+            Self::ExtensionRange => range(crate::settings::EXTENSION_MAX),
+            Self::ParticipantsRange => range(crate::settings::PARTICIPANTS_MAX),
+            Self::FileSizeRange => range(crate::settings::FILE_MB_MAX),
             Self::WeightRange => range(crate::tender_stages::WEIGHT_TOTAL),
             _ => BTreeMap::new(),
         }

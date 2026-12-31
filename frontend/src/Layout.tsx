@@ -1,8 +1,8 @@
-import { AppBar, Box, Button, Container, Toolbar, Typography } from '@mui/material';
-import { NavLink, Outlet, useLocation } from 'react-router-dom';
+import { AppBar, Box, Container, Toolbar, Typography } from '@mui/material';
+import { Outlet, useLocation } from 'react-router-dom';
+import { MainMenu } from './MainMenu';
 import { ServiceBanner } from './ServiceBanner';
 import { UserMenu } from './UserMenu';
-import { menuFor } from './access';
 import { ErrorAlert } from './errors/ErrorAlert';
 import { PageBoundary } from './errors/PageBoundary';
 import { LOGOUT_FAILED } from './errors/texts';
@@ -18,20 +18,7 @@ export function Layout() {
       <AppBar position="static">
         <Toolbar sx={{ gap: 1, flexWrap: 'wrap' }}>
           <Typography variant="h6" sx={{ mr: 2 }}>Zimmer Tender</Typography>
-          <Box component="nav" sx={{ display: 'flex', flexWrap: 'wrap', flexGrow: 1 }}>
-            {menuFor(me).map((page) => (
-              <Button
-                key={page.path}
-                component={NavLink}
-                to={page.path}
-                end
-                color="inherit"
-                sx={{ px: 0.75, minWidth: 0, '&.active': { textDecoration: 'underline' } }}
-              >
-                {page.title}
-              </Button>
-            ))}
-          </Box>
+          <MainMenu me={me} />
           {me && <UserMenu me={me} busy={busy} onLogout={() => run(logout())} />}
         </Toolbar>
       </AppBar>

@@ -280,6 +280,156 @@
         }
       }
     },
+    "/api/admin/settings": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Настройки площадки",
+        "operationId": "get",
+        "responses": {
+          "200": {
+            "description": "Текущие значения",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformSettings"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Нет входа",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Недостаточно прав",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Поломка на сервере",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Временно недоступно",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Изменение настроек площадки",
+        "operationId": "update",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlatformSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Сохранено",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformSettings"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Значение вне границ или нет изменений",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Нет входа",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Недостаточно прав",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Настройки уже изменил кто-то другой",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Поломка на сервере, изменения не сохранены",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Временно недоступно, изменения не сохранены",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/admin/system": {
       "get": {
         "tags": [
@@ -1875,7 +2025,8 @@
           "supplier.update",
           "supplier.decision",
           "tender_type.create",
-          "tender_type.update"
+          "tender_type.update",
+          "settings.update"
         ]
       },
       "AuditEvent": {
@@ -1955,7 +2106,8 @@
           "http",
           "user",
           "supplier",
-          "tender_type"
+          "tender_type",
+          "settings"
         ]
       },
       "CreateTenderTypeRequest": {
@@ -2082,6 +2234,7 @@
           "TENDER_TYPE_NOT_FOUND",
           "TENDER_TYPE_CHANGED",
           "TENDER_TYPE_TITLE_TAKEN",
+          "SETTINGS_CHANGED",
           "TOO_MANY_ATTEMPTS",
           "INTERNAL_ERROR",
           "SERVICE_UNAVAILABLE"
@@ -2218,6 +2371,9 @@
           "NO_STAGES",
           "REBID_ORDER",
           "DAYS_RANGE",
+          "EXTENSION_RANGE",
+          "PARTICIPANTS_RANGE",
+          "FILE_SIZE_RANGE",
           "NOT_SCORED",
           "WEIGHT_RANGE",
           "WEIGHT_TOTAL",
@@ -2589,6 +2745,44 @@
             "type": "string"
           }
         }
+      },
+      "PlatformSettings": {
+        "type": "object",
+        "required": [
+          "min_days",
+          "extension_days",
+          "min_participants",
+          "max_file_mb",
+          "version"
+        ],
+        "properties": {
+          "extension_days": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Если до конца приёма осталось меньше дней, правка тендера требует продлить срок: от 1 до 30."
+          },
+          "max_file_mb": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Наибольший размер одного файла, МБ: от 1 до 100."
+          },
+          "min_days": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Наименьший срок приёма предложений, дней: от 1 до 365."
+          },
+          "min_participants": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Сколько нужно участников, чтобы закупка состоялась: от 1 до 20."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Номер правки. При сохранении передаётся тот, который меняли."
+          }
+        },
+        "additionalProperties": false
       },
       "RefreshResponse": {
         "type": "object",

@@ -11,6 +11,7 @@ import { Home } from './pages/Home';
 import { Login } from './pages/Login';
 import { Message } from './pages/Message';
 import { Password } from './pages/Password';
+import { PlatformSettings } from './pages/PlatformSettings';
 import { Profile } from './pages/Profile';
 import { SupplierCard } from './pages/SupplierCard';
 import { Suppliers } from './pages/Suppliers';
@@ -28,6 +29,7 @@ const ELEMENTS: Record<PagePath, ReactNode> = {
   '/users': <Users />,
   '/tender-types': <TenderTypes />,
   '/tender-types/:id': <TenderTypeEditor />,
+  '/settings': <PlatformSettings />,
   '/audit': <Audit />,
   '/errors': <Failures />,
   '/status': <System />,

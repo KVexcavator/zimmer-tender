@@ -99,7 +99,7 @@ async fn login(state: &AppState, email: &str, password: &str) -> (u16, Value, Op
     send(state, "POST", "/api/auth/login", &[], body).await
 }
 
-const EVENTS: [&str; 15] = [
+const EVENTS: [&str; 16] = [
     "access.denied",
     "auth.login",
     "auth.login_failed",
@@ -109,6 +109,7 @@ const EVENTS: [&str; 15] = [
     "auth.refresh",
     "auth.refresh_reuse",
     "auth.register",
+    "settings.update",
     "supplier.decision",
     "supplier.update",
     "tender_type.create",
@@ -329,6 +330,17 @@ async fn audit_events_are_all_recorded_without_secrets(pool: PgPool) {
     assert_eq!(
         (entry.0.as_str(), entry.1, entry.3),
         ("tender_type.update", Some(admin_id), ip())
+    );
+
+    let body = json!({
+        "min_days": 8, "extension_days": 3, "min_participants": 2, "max_file_mb": 20, "version": 1
+    });
+    let (status, _, _) = send(&state, "PUT", "/api/admin/settings", &admin, body).await;
+    assert_eq!(status, 200);
+    let entry = last(&pool).await;
+    assert_eq!(
+        (entry.0.as_str(), entry.1, entry.3),
+        ("settings.update", Some(admin_id), ip())
     );
 
     // Все события плана, и только они, по одному разу.

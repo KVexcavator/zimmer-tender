@@ -150,6 +150,10 @@ pub fn router(state: AppState) -> Router {
         .route("/api/admin/errors", get(crate::error_log::list))
         .route("/api/admin/system", get(crate::system::status))
         .route(
+            "/api/admin/settings",
+            get(crate::settings::get).put(crate::settings::update),
+        )
+        .route(
             "/api/admin/tender-types",
             get(crate::tender_types::list).post(crate::tender_types::create),
         )

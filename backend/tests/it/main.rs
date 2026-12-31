@@ -26,6 +26,7 @@ mod refresh_rotation;
 mod request_errors;
 mod role_matrix;
 mod seed;
+mod settings;
 mod supplier_registration;
 mod supplier_status;
 mod system;

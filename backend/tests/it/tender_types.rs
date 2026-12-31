@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use sqlx::{PgPool, Row};
 use tower::ServiceExt;
 
-fn token(secret: &str, sub: i64, role: &str) -> String {
+pub fn token(secret: &str, sub: i64, role: &str) -> String {
     encode(
         &Header::default(),
         &json!({
@@ -19,7 +19,7 @@ fn token(secret: &str, sub: i64, role: &str) -> String {
     .unwrap()
 }
 
-async fn test_state(pool: PgPool) -> AppState {
+pub async fn test_state(pool: PgPool) -> AppState {
     let storage = Storage::connect(
         &std::env::var("S3_ENDPOINT").unwrap_or_else(|_| "http://127.0.0.1:8333".to_string()),
         &std::env::var("S3_REGION").unwrap_or_else(|_| "us-east-1".to_string()),
@@ -40,7 +40,7 @@ async fn test_state(pool: PgPool) -> AppState {
     }
 }
 
-async fn insert_user(pool: &PgPool, email: &str, role: &str) -> i64 {
+pub async fn insert_user(pool: &PgPool, email: &str, role: &str) -> i64 {
     sqlx::query(
         "INSERT INTO users (email,password_hash,full_name,role,is_active,must_change_password) \
          VALUES ($1,$2,$3,$4,true,false) RETURNING id",
@@ -63,7 +63,7 @@ async fn body_json(response: axum::response::Response) -> Value {
     serde_json::from_slice(&bytes).unwrap()
 }
 
-async fn send(
+pub async fn send(
     state: &AppState,
     method: &str,
     uri: &str,
@@ -84,7 +84,7 @@ async fn send(
     (response.status().as_u16(), body_json(response).await)
 }
 
-fn bearer(jwt: &str) -> [(&'static str, String); 1] {
+pub fn bearer(jwt: &str) -> [(&'static str, String); 1] {
     [("authorization", format!("Bearer {jwt}"))]
 }
 
