@@ -1,35 +1,49 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Button, Chip, Link, Paper, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography } from '@mui/material';
 import { Link as RouterLink } from 'react-router-dom';
 import { api } from '../api';
 import { ErrorAlert } from '../errors/ErrorAlert';
 import { isFailure } from '../errors/appError';
 import type { AppError } from '../errors/appError';
+import { usePolling } from '../polling';
 import { loadHealth, partsOf, partsOfHealth } from '../system';
 import type { Part, SystemStatus } from '../system';
 import { formatTime } from '../time';
 
 type Checked = { at: string; parts: Part[]; failures: number | null; error: AppError | null };
 
+const CHECK_EVERY = 10_000;
+
+/** Сначала общая проверка: подробный запрос без базы попадал бы в журнал сбоев при каждом повторе. */
 async function check(): Promise<Checked> {
+  const health = await loadHealth();
+  const at = () => new Date().toISOString();
+  if (health?.db !== 'ok') return { at: at(), parts: partsOfHealth(health), failures: null, error: null };
   const result = await api<SystemStatus>('/api/admin/system');
-  const at = new Date().toISOString();
-  if (result.ok) return { at, parts: partsOf(result.body), failures: result.body.failures_last_day, error: null };
+  if (result.ok) return { at: at(), parts: partsOf(result.body), failures: result.body.failures_last_day, error: null };
   // Нет прав или сессии: состояние системы тут ни при чём.
-  const parts = isFailure(result.error) ? partsOfHealth(await loadHealth()) : [];
-  return { at, parts, failures: null, error: result.error };
+  return { at: at(), parts: isFailure(result.error) ? partsOfHealth(health) : [], failures: null, error: result.error };
 }
 
 export function System() {
   const [checked, setChecked] = useState<Checked | null>(null);
-  const [busy, setBusy] = useState(true);
+  const [busy, setBusy] = useState(false);
+  /** Кнопку могли нажать во время повтора: на экране остаётся ответ на последний запрос. */
+  const latest = useRef(0);
 
-  const reload = useCallback(async () => {
-    setBusy(true);
-    setChecked(await check());
-    setBusy(false);
+  const refresh = useCallback(async () => {
+    const request = ++latest.current;
+    const result = await check();
+    if (request === latest.current) setChecked(result);
+    return CHECK_EVERY;
   }, []);
-  useEffect(() => { reload(); }, [reload]);
+  usePolling(refresh);
+
+  async function reload() {
+    setBusy(true);
+    await refresh();
+    setBusy(false);
+  }
 
   return (
     <Stack spacing={2}>
@@ -49,7 +63,7 @@ export function System() {
             </Typography>
           )}
           <ErrorAlert error={checked.error} />
-          <Typography variant="body2" color="text.secondary">Проверено {formatTime(checked.at)} (UTC+5)</Typography>
+          <Typography variant="body2" color="text.secondary">Проверено {formatTime(checked.at)} (UTC+5), обновляется само каждые 10 секунд</Typography>
         </>
       )}
     </Stack>

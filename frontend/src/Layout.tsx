@@ -1,5 +1,6 @@
 import { AppBar, Box, Button, Container, Toolbar, Typography } from '@mui/material';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
+import { ServiceBanner } from './ServiceBanner';
 import { UserMenu } from './UserMenu';
 import { menuFor } from './access';
 import { ErrorAlert } from './errors/ErrorAlert';
@@ -36,6 +37,8 @@ export function Layout() {
       </AppBar>
       <Container maxWidth="md" sx={{ py: 4 }}>
         {me && error && <Box sx={{ mb: 2 }}><ErrorAlert title={LOGOUT_FAILED} error={error} /></Box>}
+        {/* На странице состояния видно больше, полоса там лишняя. */}
+        {pathname !== '/status' && <ServiceBanner />}
         <PageBoundary key={pathname}><Outlet /></PageBoundary>
       </Container>
     </>
