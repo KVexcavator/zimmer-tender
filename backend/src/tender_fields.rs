@@ -9,6 +9,7 @@ use utoipa::ToSchema;
 
 use crate::error::{ApiError, FieldCode, FieldErrors};
 use crate::money::Tiyn;
+use crate::tender_stages::StageKind;
 
 /// Вид значения. В скобках то, что передаётся в JSON.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -28,16 +29,6 @@ pub enum FieldKind {
     Boolean,
     /// Одно значение из `options`.
     Choice,
-}
-
-/// Кто заполняет поле.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum FilledBy {
-    /// В карточке тендера.
-    Manager,
-    /// В своём предложении.
-    Supplier,
 }
 
 /// Кто видит значение. Поставщик своё предложение видит всегда.
@@ -62,7 +53,8 @@ pub struct FieldSpec {
     title: String,
     kind: FieldKind,
     required: bool,
-    filled_by: FilledBy,
+    /// Этап, на котором поле заполняет поставщик. Пусто: заполняет менеджер в карточке тендера.
+    stage: Option<StageKind>,
     /// Для поля поставщика допустимо только `staff`: чужое предложение другим не видно.
     visible_to: VisibleTo,
     /// Варианты для `choice`, не меньше двух. У остальных видов список пуст.
@@ -82,16 +74,30 @@ impl FieldSpec {
     }
 }
 
-/// Проверяет описания. `path` это место списка в запросе: ошибка придёт как `путь.номер.свойство`.
-pub fn check_specs(specs: &[FieldSpec], path: &str, errors: &mut FieldErrors) {
+/// Проверяет описания. Поле поставщика должно ссылаться на этап из `stages`. `path` это место списка в запросе: ошибка придёт как `путь.номер.свойство`.
+pub fn check_specs(
+    specs: &[FieldSpec],
+    stages: &[StageKind],
+    path: &str,
+    errors: &mut FieldErrors,
+) {
     let mut keys = HashSet::new();
     for (index, spec) in specs.iter().enumerate() {
         let at = |name: &str| format!("{path}.{index}.{name}");
         errors.filled(at("title"), &spec.title);
         errors.require(is_key(&spec.key), at("key"), FieldCode::KeyFormat);
         errors.require(keys.insert(&spec.key), at("key"), FieldCode::Duplicate);
-        let hidden = spec.filled_by == FilledBy::Manager || spec.visible_to == VisibleTo::Staff;
-        errors.require(hidden, at("visible_to"), FieldCode::StaffOnly);
+        if let Some(stage) = spec.stage {
+            let price_only = stage == StageKind::Rebid;
+            errors.require(!price_only, at("stage"), FieldCode::PriceOnly);
+            errors.require(
+                stages.contains(&stage),
+                at("stage"),
+                FieldCode::StageMissing,
+            );
+            let hidden = spec.visible_to == VisibleTo::Staff;
+            errors.require(hidden, at("visible_to"), FieldCode::StaffOnly);
+        }
 
         if spec.kind == FieldKind::Choice {
             let enough = spec.options.len() >= 2;
@@ -114,18 +120,18 @@ fn is_key(key: &str) -> bool {
     !key.is_empty() && key.len() <= KEY_MAX_CHARS && key.chars().all(allowed)
 }
 
-/// Проверяет значения одного заполняющего и возвращает их без пустых и лишних пробелов.
-/// Чужое поле считается лишним: поставщик не заполнит поле менеджера.
+/// Проверяет значения и возвращает их без пустых и лишних пробелов. `stage` это этап предложения
+/// или `None` для карточки тендера. Поле другого этапа и чужое поле считаются лишними.
 #[cfg_attr(
     not(test),
     expect(dead_code, reason = "значения появятся вместе с тендерами, в шаге 4")
 )]
 pub fn check_values(
     specs: &[FieldSpec],
-    filled_by: FilledBy,
+    stage: Option<StageKind>,
     values: &Map<String, Value>,
 ) -> Result<Map<String, Value>, ApiError> {
-    let specs: Vec<&FieldSpec> = specs.iter().filter(|s| s.filled_by == filled_by).collect();
+    let specs: Vec<&FieldSpec> = specs.iter().filter(|s| s.stage == stage).collect();
     let mut errors = FieldErrors::default();
     let mut checked = Map::new();
     for spec in &specs {
@@ -195,7 +201,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn spec(kind: &str, required: bool, filled_by: &str) -> FieldSpec {
+    fn spec(kind: &str, required: bool, stage: Value) -> FieldSpec {
         let options = if kind == "choice" {
             json!(["Опт", "Розница"])
         } else {
@@ -203,7 +209,7 @@ mod tests {
         };
         serde_json::from_value(json!({
             "key": "f", "title": "Поле", "kind": kind, "required": required,
-            "filled_by": filled_by, "visible_to": "staff", "options": options,
+            "stage": stage, "visible_to": "staff", "options": options,
         }))
         .unwrap()
     }
@@ -211,7 +217,7 @@ mod tests {
     /// Проверенное значение, `null` вместо пустого или код ошибки поля.
     fn check(spec: &FieldSpec, values: Value) -> Result<Value, Value> {
         let values = values.as_object().unwrap();
-        match check_values(std::slice::from_ref(spec), FilledBy::Manager, values) {
+        match check_values(std::slice::from_ref(spec), None, values) {
             Ok(checked) => Ok(checked.get("f").cloned().unwrap_or_default()),
             Err(error) => Err(
                 serde_json::to_value(error.body("x")).unwrap()["fields"]["values.f"]["code"].take(),
@@ -252,7 +258,7 @@ mod tests {
         ];
         for (kind, value, expected) in cases {
             let name = format!("{kind} {value}");
-            let got = check(&spec(kind, true, "manager"), json!({"f": value}));
+            let got = check(&spec(kind, true, Value::Null), json!({"f": value}));
             assert_eq!(got, expected.map_err(|code| json!(code)), "{name}");
         }
     }
@@ -263,9 +269,9 @@ mod tests {
             "string", "text", "integer", "amount", "date", "boolean", "choice",
         ] {
             for values in [json!({}), json!({"f": null}), json!({"f": "  "})] {
-                let got = check(&spec(kind, true, "manager"), values.clone());
+                let got = check(&spec(kind, true, Value::Null), values.clone());
                 assert_eq!(got, Err(json!("REQUIRED")), "{kind} {values}");
-                let got = check(&spec(kind, false, "manager"), values.clone());
+                let got = check(&spec(kind, false, Value::Null), values.clone());
                 assert_eq!(got, Ok(Value::Null), "{kind} {values}");
             }
         }
@@ -278,8 +284,8 @@ mod tests {
         ] {
             let values = json!({"f": null, "other": 1});
             let error = check_values(
-                &[spec(kind, false, "manager")],
-                FilledBy::Manager,
+                &[spec(kind, false, Value::Null)],
+                None,
                 values.as_object().unwrap(),
             )
             .unwrap_err();
@@ -291,8 +297,18 @@ mod tests {
             );
         }
         // Поле поставщика: менеджеру его не заполнить, а обязательность его не касается.
-        let foreign = spec("integer", true, "supplier");
+        let foreign = spec("integer", true, json!("technical"));
         assert_eq!(check(&foreign, json!({"f": 1})), Err(json!("UNKNOWN")));
         assert_eq!(check(&foreign, json!({})), Ok(Value::Null));
+        // Поставщик заполняет его только на своём этапе.
+        let values = json!({"f": 1});
+        for (stage, accepted) in [(StageKind::Technical, true), (StageKind::Commercial, false)] {
+            let result = check_values(
+                std::slice::from_ref(&foreign),
+                Some(stage),
+                values.as_object().unwrap(),
+            );
+            assert_eq!(result.is_ok(), accepted, "{stage:?}");
+        }
     }
 }

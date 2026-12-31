@@ -102,6 +102,22 @@ pub enum FieldCode {
     Duplicate,
     /// Имя поля: латиница, цифры и `_`.
     KeyFormat,
+    NoStages,
+    /// Переторжка раньше коммерческого этапа.
+    RebidOrder,
+    DaysRange,
+    /// У этапа не бывает критериев.
+    NotScored,
+    WeightRange,
+    /// Сумма весов не 100.
+    WeightTotal,
+    /// Ценовой критерий не у коммерческого этапа.
+    PriceStage,
+    OnePrice,
+    /// В переторжке подаётся только цена.
+    PriceOnly,
+    /// Такого этапа нет в типе.
+    StageMissing,
     /// Поле поставщика видят только сотрудники.
     StaffOnly,
     TwoOptions,
@@ -119,9 +135,16 @@ impl FieldCode {
         match self {
             Self::BinFormat => BTreeMap::from([("length", crate::suppliers::BIN_LENGTH)]),
             Self::TooShort => BTreeMap::from([("min", crate::auth::PASSWORD_MIN_CHARS)]),
+            Self::DaysRange => range(crate::tender_stages::DAYS_MAX),
+            Self::WeightRange => range(crate::tender_stages::WEIGHT_TOTAL),
             _ => BTreeMap::new(),
         }
     }
+}
+
+/// Допустимо от 1 до `max`.
+fn range(max: i32) -> BTreeMap<&'static str, usize> {
+    BTreeMap::from([("min", 1), ("max", max.unsigned_abs() as usize)])
 }
 
 /// Ошибка одного поля: код и числа для текста.

@@ -23,7 +23,7 @@ cargo test role_matrix   # одна группа, по имени файла и�
 | `refresh_rotation`, `login_attempts`, `password_reset` | Сессии, защита от подбора, смена и сброс пароля |
 | `supplier_registration`, `supplier_status` | Регистрация и переходы статусов |
 | `admin_users` | Управление сотрудниками |
-| `tender_types` | Версии типов, описания полей, одновременная правка, откат при сбое журнала |
+| `tender_types` | Версии типов, поля, правила этапов и критериев, одновременная правка, откат при сбое журнала |
 | `audit_events`, `audit_guard`, `app_role` | Полнота журнала действий и его защита |
 | `audit_view`, `error_view` | Просмотр журналов: фильтры, листание, поиск причины по номеру |
 | `api_errors`, `request_errors`, `field_errors`, `error_log` | Ошибки, сбои, остановка сервера |

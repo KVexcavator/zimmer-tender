@@ -14,6 +14,7 @@ use crate::auth::AdminAccess;
 use crate::error::{ApiError, ErrorCode, ErrorResponse, FieldErrors};
 use crate::extract::{ApiJson, ApiPath};
 use crate::tender_fields::{FieldSpec, check_specs};
+use crate::tender_stages::{StageKind, StageSpec, check_stages};
 
 /// Настройка типа, хранится в JSONB. Новый раздел добавляется с `#[serde(default)]`:
 /// прежние версии написаны без него и должны читаться.
@@ -25,6 +26,9 @@ pub struct TenderTypeSettings {
     /// Поля в порядке показа.
     #[serde(default)]
     fields: Vec<FieldSpec>,
+    /// Этапы в порядке проведения, хотя бы один.
+    #[serde(default)]
+    stages: Vec<StageSpec>,
 }
 
 impl TenderTypeSettings {
@@ -32,6 +36,7 @@ impl TenderTypeSettings {
         Self {
             description: self.description.trim().to_string(),
             fields: self.fields.into_iter().map(FieldSpec::trimmed).collect(),
+            stages: self.stages.into_iter().map(StageSpec::trimmed).collect(),
         }
     }
 }
@@ -244,7 +249,9 @@ fn checked(
     let settings = settings.trimmed();
     let mut errors = FieldErrors::default();
     errors.filled("title", title);
-    check_specs(&settings.fields, "settings.fields", &mut errors);
+    let stages: Vec<StageKind> = settings.stages.iter().map(|s| s.kind).collect();
+    check_specs(&settings.fields, &stages, "settings.fields", &mut errors);
+    check_stages(&settings.stages, "settings.stages", &mut errors);
     errors.finish()?;
     Ok((title.trim().to_string(), settings))
 }

@@ -2012,6 +2012,46 @@
           }
         }
       },
+      "CriterionSpec": {
+        "type": "object",
+        "description": "Критерий оценки. Сумма весов по всем этапам равна 100.",
+        "required": [
+          "title",
+          "weight",
+          "is_price"
+        ],
+        "properties": {
+          "is_price": {
+            "type": "boolean",
+            "description": "Балл считается по формуле цены, а не ставится экспертом. Один на тип, у коммерческого этапа."
+          },
+          "title": {
+            "type": "string"
+          },
+          "weight": {
+            "type": "integer",
+            "format": "int32",
+            "description": "От 1 до 100."
+          }
+        },
+        "additionalProperties": false
+      },
+      "DocumentSpec": {
+        "type": "object",
+        "required": [
+          "title",
+          "required"
+        ],
+        "properties": {
+          "required": {
+            "type": "boolean"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
       "ErrorCode": {
         "type": "string",
         "description": "Коды ошибок. Новый код добавляется здесь, в `docs/openapi.json` и в тексты фронта.",
@@ -2175,6 +2215,16 @@
           "TAKEN",
           "DUPLICATE",
           "KEY_FORMAT",
+          "NO_STAGES",
+          "REBID_ORDER",
+          "DAYS_RANGE",
+          "NOT_SCORED",
+          "WEIGHT_RANGE",
+          "WEIGHT_TOTAL",
+          "PRICE_STAGE",
+          "ONE_PRICE",
+          "PRICE_ONLY",
+          "STAGE_MISSING",
           "STAFF_ONLY",
           "TWO_OPTIONS",
           "UNKNOWN",
@@ -2230,13 +2280,9 @@
           "title",
           "kind",
           "required",
-          "filled_by",
           "visible_to"
         ],
         "properties": {
-          "filled_by": {
-            "$ref": "#/components/schemas/FilledBy"
-          },
           "key": {
             "type": "string",
             "description": "Имя, под которым хранится значение: латинские буквы, цифры и `_`, не длиннее 40."
@@ -2254,6 +2300,17 @@
           "required": {
             "type": "boolean"
           },
+          "stage": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StageKind",
+                "description": "Этап, на котором поле заполняет поставщик. Пусто: заполняет менеджер в карточке тендера."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "title": {
             "type": "string",
             "description": "Подпись на экране."
@@ -2264,14 +2321,6 @@
           }
         },
         "additionalProperties": false
-      },
-      "FilledBy": {
-        "type": "string",
-        "description": "Кто заполняет поле.",
-        "enum": [
-          "manager",
-          "supplier"
-        ]
       },
       "HealthResponse": {
         "type": "object",
@@ -2592,6 +2641,48 @@
           }
         }
       },
+      "StageKind": {
+        "type": "string",
+        "description": "Вид этапа. Каждый встречается в типе не больше одного раза.",
+        "enum": [
+          "qualification",
+          "technical",
+          "commercial",
+          "rebid"
+        ]
+      },
+      "StageSpec": {
+        "type": "object",
+        "description": "Этап. Порядок в списке и есть порядок проведения.",
+        "required": [
+          "kind",
+          "days"
+        ],
+        "properties": {
+          "criteria": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CriterionSpec"
+            }
+          },
+          "days": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Сколько дней идёт приём по умолчанию, от 1 до 365."
+          },
+          "documents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DocumentSpec"
+            },
+            "description": "Что прикладывает поставщик."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/StageKind"
+          }
+        },
+        "additionalProperties": false
+      },
       "SupplierDecision": {
         "type": "object",
         "required": [
@@ -2811,6 +2902,13 @@
               "$ref": "#/components/schemas/FieldSpec"
             },
             "description": "Поля в порядке показа."
+          },
+          "stages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StageSpec"
+            },
+            "description": "Этапы в порядке проведения, хотя бы один."
           }
         },
         "additionalProperties": false

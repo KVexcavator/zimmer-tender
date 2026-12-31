@@ -306,7 +306,11 @@ async fn audit_events_are_all_recorded_without_secrets(pool: PgPool) {
         ("user.update", Some(admin_id), ip())
     );
 
-    let body = json!({"title": "Товары", "settings": {"description": ""}});
+    let settings = json!({"description": "", "stages": [{
+        "kind": "commercial", "days": 7,
+        "criteria": [{"title": "Цена", "weight": 100, "is_price": true}],
+    }]});
+    let body = json!({"title": "Товары", "settings": settings});
     let (status, created, _) = send(&state, "POST", "/api/admin/tender-types", &admin, body).await;
     assert_eq!(status, 201);
     let entry = last(&pool).await;
@@ -317,7 +321,7 @@ async fn audit_events_are_all_recorded_without_secrets(pool: PgPool) {
 
     let uri = format!("/api/admin/tender-types/{}", created["id"]);
     let body = json!({
-        "title": "Товары", "is_active": false, "version": 1, "settings": {"description": ""}
+        "title": "Товары", "is_active": false, "version": 1, "settings": settings
     });
     let (status, _, _) = send(&state, "PUT", &uri, &admin, body).await;
     assert_eq!(status, 200);
