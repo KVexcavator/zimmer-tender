@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { Button, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, MenuItem, Paper, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography } from '@mui/material';
-import { ROLE_LABELS } from '../access';
+import { HINTS, ROLE_LABELS } from '../access';
 import type { Role } from '../access';
+import { ActionsCell, Loading, Note, Page, TextCell } from '../Page';
 import { PasswordField } from '../PasswordField';
 import { Status } from '../Status';
 import { api } from '../api';
@@ -31,60 +32,57 @@ export function Users() {
   const { data: users, error, reload } = useLoad<User[]>('/api/admin/users');
   const [action, setAction] = useState<Action | null>(null);
 
-  if (error) return <ErrorAlert error={error} onRetry={reload} />;
-  if (!users) return <Typography>Загрузка…</Typography>;
-
   const close = () => setAction(null);
   const done = () => { close(); reload(); };
 
   return (
-    <Stack spacing={2}>
-      <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center' }}>
-        <Typography variant="h5" component="h1">Пользователи</Typography>
-        <Button variant="contained" onClick={() => setAction({ kind: 'create' })}>Добавить сотрудника</Button>
-      </Stack>
-      <TableContainer component={Paper}>
-        <Table>
-          <TableHead>
-            <TableRow>
-              <TableCell>Имя</TableCell>
-              <TableCell>Роль</TableCell>
-              <TableCell>Состояние</TableCell>
-              <TableCell>Действия</TableCell>
-            </TableRow>
-          </TableHead>
-          <TableBody>
-            {users.map((user) => (
-              <TableRow key={user.id}>
-                <TableCell>{user.full_name}<br /><Typography variant="caption">{user.email}</Typography></TableCell>
-                <TableCell>{ROLE_LABELS[user.role]}</TableCell>
-                <TableCell>
-                  {user.is_active
-                    ? <Status label="Активен" tone="success" />
-                    : <Status label="Отключён" />}
-                  {user.is_active && user.must_change_password && <Typography variant="caption" sx={{ display: 'block' }}>Ждёт смены пароля</Typography>}
-                </TableCell>
-                <TableCell>
-                  <Button size="small" onClick={() => setAction({ kind: 'edit', user })}>Изменить</Button>
-                  {user.id !== me?.id && (
-                    <>
-                      <Button size="small" onClick={() => setAction({ kind: 'reset', user })}>Сбросить пароль</Button>
-                      <Button size="small" color={user.is_active ? 'error' : 'success'} onClick={() => setAction({ kind: 'toggle', user })}>
-                        {user.is_active ? 'Отключить' : 'Включить'}
-                      </Button>
-                    </>
-                  )}
-                </TableCell>
+    <Page title="Пользователи" hint={HINTS['/users']} action={<Button variant="contained" onClick={() => setAction({ kind: 'create' })}>Добавить сотрудника</Button>}>
+      <ErrorAlert error={error} onRetry={reload} />
+      {!users && !error && <Loading />}
+      {users && (
+        <TableContainer component={Paper}>
+          <Table>
+            <TableHead>
+              <TableRow>
+                <TableCell>Имя</TableCell>
+                <TableCell>Роль</TableCell>
+                <TableCell>Состояние</TableCell>
+                <TableCell>Действия</TableCell>
               </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </TableContainer>
+            </TableHead>
+            <TableBody>
+              {users.map((user) => (
+                <TableRow key={user.id}>
+                  <TextCell>{user.full_name}<Note>{user.email}</Note></TextCell>
+                  <TableCell>{ROLE_LABELS[user.role]}</TableCell>
+                  <TableCell>
+                    {user.is_active
+                      ? <Status label="Активен" tone="success" />
+                      : <Status label="Отключён" />}
+                    {user.is_active && user.must_change_password && <Note>Ждёт смены пароля</Note>}
+                  </TableCell>
+                  <ActionsCell>
+                    <Button size="small" onClick={() => setAction({ kind: 'edit', user })}>Изменить</Button>
+                    {user.id !== me?.id && (
+                      <>
+                        <Button size="small" onClick={() => setAction({ kind: 'reset', user })}>Сбросить пароль</Button>
+                        <Button size="small" color={user.is_active ? 'error' : 'success'} onClick={() => setAction({ kind: 'toggle', user })}>
+                          {user.is_active ? 'Отключить' : 'Включить'}
+                        </Button>
+                      </>
+                    )}
+                  </ActionsCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </TableContainer>
+      )}
       {action?.kind === 'create' && <UserDialog user={null} onClose={close} onDone={done} />}
       {action?.kind === 'edit' && <UserDialog user={action.user} onClose={close} onDone={done} />}
       {action?.kind === 'toggle' && <ToggleDialog user={action.user} onClose={close} onDone={done} />}
       {action?.kind === 'reset' && <ResetDialog user={action.user} onClose={close} onDone={done} />}
-    </Stack>
+    </Page>
   );
 }
 

@@ -1,5 +1,7 @@
 import { useMemo, useState } from 'react';
-import { Autocomplete, Box, Button, FormControlLabel, Paper, Stack, Switch, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography } from '@mui/material';
+import { Autocomplete, Box, Button, Card, CardContent, FormControlLabel, Paper, Stack, Switch, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography } from '@mui/material';
+import { Empty, Loading, Note, Page, TextCell } from '../Page';
+import { HINTS } from '../access';
 import { ACTIONS, NO_FILTER, NUMBERED, OBJECTS, auditPath, detailLines, objectText } from '../audit';
 import type { AuditEvent, AuditFilter } from '../audit';
 import { ErrorAlert } from '../errors/ErrorAlert';
@@ -12,13 +14,9 @@ export function Audit() {
   const { items, error, busy, hasMore, reload, more, retry } = usePages<AuditEvent>(auditPath(filter));
 
   return (
-    <Stack spacing={2}>
-      <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center' }}>
-        <Typography variant="h5" component="h1">Журнал действий</Typography>
-        <Button disabled={busy} onClick={reload}>Обновить</Button>
-      </Stack>
+    <Page title="Журнал действий" hint={HINTS['/audit']} action={<Button variant="outlined" disabled={busy} onClick={reload}>Обновить</Button>}>
       <Filters filter={filter} onChange={setFilter} />
-      {items && (
+      {items && items.length > 0 && (
         <TableContainer component={Paper}>
           <Table size="small">
             <TableHead>
@@ -32,15 +30,15 @@ export function Audit() {
             </TableHead>
             <TableBody>
               {items.map((event) => <EventRow key={event.id} event={event} />)}
-              {items.length === 0 && <TableRow><TableCell colSpan={5}>Записей нет</TableCell></TableRow>}
             </TableBody>
           </Table>
         </TableContainer>
       )}
-      {!items && !error && <Typography>Загрузка…</Typography>}
+      {items?.length === 0 && <Empty title="Записей нет" text="За этот период и с такими фильтрами никто ничего не делал." />}
+      {!items && !error && <Loading />}
       <ErrorAlert error={error} onRetry={retry} />
       {items && hasMore && !error && <Button variant="outlined" disabled={busy} onClick={more}>Показать ещё</Button>}
-    </Stack>
+    </Page>
   );
 }
 
@@ -52,7 +50,7 @@ function EventRow({ event }: { event: AuditEvent }) {
       <TableCell sx={{ whiteSpace: 'nowrap' }}>{formatTime(event.at)}</TableCell>
       <TableCell>
         {event.actor_name ?? 'Неизвестно'}
-        {event.actor_email && <Typography variant="caption" sx={{ display: 'block' }}>{event.actor_email}</Typography>}
+        {event.actor_email && <Note>{event.actor_email}</Note>}
       </TableCell>
       <TableCell>
         {ACTIONS[event.action] ?? event.action}
@@ -63,7 +61,7 @@ function EventRow({ event }: { event: AuditEvent }) {
         )}
         {open && lines.map((line) => <Typography key={line} variant="body2">{line}</Typography>)}
       </TableCell>
-      <TableCell sx={{ overflowWrap: 'anywhere' }}>{objectText(event)}</TableCell>
+      <TextCell>{objectText(event)}</TextCell>
       <TableCell>{event.ip ?? '—'}</TableCell>
     </TableRow>
   );
@@ -77,7 +75,7 @@ function Filters({ filter, onChange }: { filter: AuditFilter; onChange: (filter:
   const set = (change: Partial<AuditFilter>) => onChange({ ...filter, ...change });
 
   return (
-    <Stack spacing={2}>
+    <Card><CardContent><Stack spacing={2}>
       <ErrorAlert error={error} onRetry={reload} />
       <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr', md: 'repeat(3, 1fr)' } }}>
         <Autocomplete
@@ -104,6 +102,6 @@ function Filters({ filter, onChange }: { filter: AuditFilter; onChange: (filter:
         />
         <Button onClick={() => onChange(NO_FILTER)}>Сбросить фильтры</Button>
       </Stack>
-    </Stack>
+    </Stack></CardContent></Card>
   );
 }

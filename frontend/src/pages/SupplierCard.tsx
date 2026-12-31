@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { Button, Card, CardContent, Dialog, DialogActions, DialogContent, DialogTitle, Stack, TextField, Typography } from '@mui/material';
-import { Link, useParams } from 'react-router-dom';
+import { Box, Button, Card, CardContent, Dialog, DialogActions, DialogContent, DialogTitle, Stack, TextField, Typography } from '@mui/material';
+import { useParams } from 'react-router-dom';
+import { Loading, Page } from '../Page';
 import { SupplierStatusLabel } from '../Status';
 import { api } from '../api';
 import { ErrorAlert } from '../errors/ErrorAlert';
@@ -11,14 +12,15 @@ import { DECISIONS } from '../supplier';
 import type { Decision, Supplier } from '../supplier';
 import { useLoad } from '../useLoad';
 
+const BACK = { to: '/suppliers', title: 'Все поставщики' };
+
 export function SupplierCard() {
   const { id } = useParams();
   const { me } = useSession();
   const { data: supplier, error, reload } = useLoad<Supplier>(`/api/suppliers/${id}`);
   const [decision, setDecision] = useState<Decision | null>(null);
 
-  if (error) return <ErrorAlert error={error} onRetry={reload} />;
-  if (!supplier) return <Typography>Загрузка…</Typography>;
+  if (!supplier) return <Page title="Поставщик" back={BACK}>{error ? <ErrorAlert error={error} onRetry={reload} /> : <Loading />}</Page>;
 
   const rows = [
     ['БИН', supplier.bin],
@@ -29,22 +31,24 @@ export function SupplierCard() {
     ['Причина решения', supplier.decision_reason],
   ];
 
+  const decisions = me?.role === 'manager' ? DECISIONS[supplier.status] : [];
   return (
-    <Stack spacing={2} sx={{ alignItems: 'flex-start' }}>
-      <Button component={Link} to="/suppliers">← Все поставщики</Button>
-      <Card sx={{ width: '100%' }}>
+    <Page title={supplier.name ?? 'Компания не указана'} back={BACK} status={<SupplierStatusLabel status={supplier.status} />}>
+      <ErrorAlert error={error} onRetry={reload} />
+      <Card>
         <CardContent>
-          <Stack spacing={2}>
-            <Stack direction="row" spacing={2} sx={{ alignItems: 'center' }}>
-              <Typography variant="h5" component="h1">{supplier.name ?? 'Компания не указана'}</Typography>
-              <SupplierStatusLabel status={supplier.status} />
-            </Stack>
-            {rows.map(([label, value]) => (
-              <Typography key={label}><b>{label}:</b> {value || '—'}</Typography>
-            ))}
-            {me?.role === 'manager' && (
-              <Stack direction="row" spacing={2}>
-                {DECISIONS[supplier.status].map((item) => (
+          <Stack spacing={3}>
+            <Box component="dl" sx={{ m: 0, display: 'grid', gap: 2.5, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' } }}>
+              {rows.map(([label, value]) => (
+                <Box key={label} sx={{ minWidth: 0 }}>
+                  <Typography component="dt" variant="body2" color="textSecondary">{label}</Typography>
+                  <Typography component="dd" sx={{ m: 0, overflowWrap: 'anywhere' }}>{value || '—'}</Typography>
+                </Box>
+              ))}
+            </Box>
+            {decisions.length > 0 && (
+              <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 2 }}>
+                {decisions.map((item) => (
                   <Button key={item.status} variant="contained" color={item.color} onClick={() => setDecision(item)}>{item.label}</Button>
                 ))}
               </Stack>
@@ -60,7 +64,7 @@ export function SupplierCard() {
           onDone={() => { setDecision(null); reload(); }}
         />
       )}
-    </Stack>
+    </Page>
   );
 }
 

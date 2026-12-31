@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { Button, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, Paper, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography } from '@mui/material';
+import { Button, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, Paper, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField } from '@mui/material';
+import { ActionsCell, Empty, Loading, Page, TextCell } from '../Page';
 import { Status } from '../Status';
+import { HINTS } from '../access';
 import { api } from '../api';
 import { ErrorAlert } from '../errors/ErrorAlert';
 import { useForm, useRequest } from '../errors/useForm';
@@ -16,48 +18,45 @@ export function Categories() {
   const { data: categories, error, reload } = useLoad<Category[]>(URL);
   const [action, setAction] = useState<Action | null>(null);
 
-  if (error) return <ErrorAlert error={error} onRetry={reload} />;
-  if (!categories) return <Typography>Загрузка…</Typography>;
-
   const close = () => setAction(null);
   const done = () => { close(); reload(); };
 
   return (
-    <Stack spacing={2}>
-      <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center' }}>
-        <Typography variant="h5" component="h1">Категории закупок</Typography>
-        <Button variant="contained" onClick={() => setAction({ kind: 'create' })}>Добавить</Button>
-      </Stack>
-      <TableContainer component={Paper}>
-        <Table>
-          <TableHead>
-            <TableRow>
-              <TableCell>Название</TableCell>
-              <TableCell>Состояние</TableCell>
-              <TableCell>Действия</TableCell>
-            </TableRow>
-          </TableHead>
-          <TableBody>
-            {categories.map((category) => (
-              <TableRow key={category.id}>
-                <TableCell sx={{ overflowWrap: 'anywhere' }}>{category.title}</TableCell>
-                <TableCell>{category.is_active ? <Status label="Активна" tone="success" /> : <Status label="Отключена" />}</TableCell>
-                <TableCell>
-                  <Button size="small" onClick={() => setAction({ kind: 'edit', category })}>Переименовать</Button>
-                  <Button size="small" color={category.is_active ? 'error' : 'success'} onClick={() => setAction({ kind: 'toggle', category })}>
-                    {category.is_active ? 'Отключить' : 'Включить'}
-                  </Button>
-                </TableCell>
+    <Page title="Категории закупок" hint={HINTS['/categories']} action={<Button variant="contained" onClick={() => setAction({ kind: 'create' })}>Добавить</Button>}>
+      <ErrorAlert error={error} onRetry={reload} />
+      {!categories && !error && <Loading />}
+      {categories?.length === 0 && <Empty title="Категорий пока нет" text="Добавьте первую: менеджер выберет её при создании тендера." />}
+      {categories && categories.length > 0 && (
+        <TableContainer component={Paper}>
+          <Table>
+            <TableHead>
+              <TableRow>
+                <TableCell>Название</TableCell>
+                <TableCell>Состояние</TableCell>
+                <TableCell>Действия</TableCell>
               </TableRow>
-            ))}
-            {categories.length === 0 && <TableRow><TableCell colSpan={3}>Категорий пока нет</TableCell></TableRow>}
-          </TableBody>
-        </Table>
-      </TableContainer>
+            </TableHead>
+            <TableBody>
+              {categories.map((category) => (
+                <TableRow key={category.id}>
+                  <TextCell>{category.title}</TextCell>
+                  <TableCell>{category.is_active ? <Status label="Активна" tone="success" /> : <Status label="Отключена" />}</TableCell>
+                  <ActionsCell>
+                    <Button size="small" onClick={() => setAction({ kind: 'edit', category })}>Переименовать</Button>
+                    <Button size="small" color={category.is_active ? 'error' : 'success'} onClick={() => setAction({ kind: 'toggle', category })}>
+                      {category.is_active ? 'Отключить' : 'Включить'}
+                    </Button>
+                  </ActionsCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </TableContainer>
+      )}
       {action?.kind === 'create' && <TitleDialog category={null} onClose={close} onDone={done} />}
       {action?.kind === 'edit' && <TitleDialog category={action.category} onClose={close} onDone={done} />}
       {action?.kind === 'toggle' && <ToggleDialog category={action.category} onClose={close} onDone={done} />}
-    </Stack>
+    </Page>
   );
 }
 

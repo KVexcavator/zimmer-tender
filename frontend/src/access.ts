@@ -46,6 +46,21 @@ export function access(me: Me | null, path: string): Access {
 
 /** Страницы, у которых есть пункт меню. */
 export type MenuPath = Exclude<(typeof PAGES)[number], { menu: false }>['path'];
+
+/** Зачем нужна страница: строка под её заголовком и на карточке главной. */
+export const HINTS: Record<MenuPath, string> = {
+  '/': '',
+  '/profile': 'Сведения о компании, по которым её допускают к тендерам',
+  '/suppliers': 'Компании, которые зарегистрировались, и их аккредитация',
+  '/users': 'Сотрудники и поставщики, их роли и доступ',
+  '/tender-types': 'Этапы, критерии, документы и поля для каждого вида закупки',
+  '/categories': 'Список, из которого менеджер выбирает категорию тендера',
+  '/settings': 'Общие правила для всех тендеров',
+  '/audit': 'Кто, что и когда сделал на площадке',
+  '/errors': 'Что сломалось, у кого и по какой причине',
+  '/status': 'Работают ли база, хранилище и другие части площадки',
+};
+
 export type MenuItem = { path: MenuPath; title: string };
 export type MenuEntry = (MenuItem & { pages?: undefined }) | { title: string; pages: MenuItem[] };
 

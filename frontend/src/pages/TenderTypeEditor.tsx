@@ -1,7 +1,11 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
-import { Alert, Box, Button, Card, CardContent, Divider, FormControlLabel, FormHelperText, MenuItem, Paper, Stack, Switch, TextField, Typography } from '@mui/material';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import ArrowDownward from '@mui/icons-material/ArrowDownward';
+import ArrowUpward from '@mui/icons-material/ArrowUpward';
+import DeleteOutlined from '@mui/icons-material/DeleteOutlined';
+import { Alert, Box, Button, Card, CardContent, Divider, FormControlLabel, FormHelperText, IconButton, MenuItem, Paper, Stack, Switch, TextField, Typography } from '@mui/material';
+import { useNavigate, useParams } from 'react-router-dom';
+import { Loading, Page } from '../Page';
 import { TenderTypePreview } from '../TenderTypePreview';
 import { Status } from '../Status';
 import { api } from '../api';
@@ -15,6 +19,7 @@ import { useUnsaved } from '../useUnsaved';
 import { Message } from './Message';
 
 const LIST = '/tender-types';
+const BACK = { to: LIST, title: 'Все типы' };
 
 export function TenderTypeEditor() {
   const { id } = useParams();
@@ -22,8 +27,7 @@ export function TenderTypeEditor() {
   const { data: types, error, reload } = useLoad<TenderType[]>(isNew ? null : '/api/admin/tender-types');
 
   if (isNew) return <Editor type={null} />;
-  if (error) return <ErrorAlert error={error} onRetry={reload} />;
-  if (!types) return <Typography>Загрузка…</Typography>;
+  if (!types) return <Page title="Тип тендера" back={BACK}>{error ? <ErrorAlert error={error} onRetry={reload} /> : <Loading />}</Page>;
   const type = types.find((item) => String(item.id) === id);
   return type ? <Editor type={type} /> : <Message title="Тип тендера не найден" text="Проверьте адрес." />;
 }
@@ -67,45 +71,41 @@ function Editor({ type }: { type: TenderType | null }) {
   }
 
   return (
-    <Stack component="form" noValidate spacing={3} onSubmit={submit}>
-      <Box><Button component={Link} to={LIST}>← Все типы</Button></Box>
-      <Stack direction="row" spacing={2} sx={{ alignItems: 'center' }}>
-        <Typography variant="h5" component="h1">{type ? type.title : 'Новый тип тендера'}</Typography>
-        {type && <Status label={`Версия ${type.version}`} />}
-      </Stack>
-
-      <Section title="Общее">
-        <TextField required label="Название" value={draft.title} onChange={(e) => edit({ title: e.target.value })} {...hint(problem('title'))} />
-        <TextField multiline label="Пояснение для менеджера" value={draft.description} onChange={(e) => edit({ description: e.target.value })} helperText="Когда выбирать этот тип" />
-        {type && (
-          <FormControlLabel
-            label="Активен: по этому типу можно создавать тендеры"
-            control={<Switch checked={draft.is_active} onChange={(e) => edit({ is_active: e.target.checked })} />}
-          />
-        )}
-      </Section>
-
-      <Stages stages={draft.stages} problem={problem} onChange={(stages, reordered) => edit({ stages }, reordered)} />
-      <Fields fields={draft.fields} stages={draft.stages} problem={problem} onChange={(fields, reordered) => edit({ fields }, reordered)} />
-
-      <Paper sx={{ p: 2, position: 'sticky', bottom: 8, zIndex: 1 }} elevation={4}>
-        <Stack spacing={2}>
-          <ErrorAlert error={error} />
-          {type && error?.code === 'TENDER_TYPE_CHANGED' && (
-            <Alert severity="info" action={<Button size="small" color="inherit" href={`${LIST}/${type.id}`} target="_blank" rel="noopener">Открыть новую версию</Button>}>
-              Ваши правки остались на этой странице. Новая версия откроется в отдельной вкладке, перенесите их туда.
-            </Alert>
+    <Page title={type ? type.title : 'Новый тип тендера'} back={BACK} status={type && <Status label={`Версия ${type.version}`} />}>
+      <Stack component="form" noValidate spacing={3} onSubmit={submit}>
+        <Section title="Общее">
+          <TextField required label="Название" value={draft.title} onChange={(e) => edit({ title: e.target.value })} {...hint(problem('title'))} />
+          <TextField multiline label="Пояснение для менеджера" value={draft.description} onChange={(e) => edit({ description: e.target.value })} helperText="Когда выбирать этот тип" />
+          {type && (
+            <FormControlLabel
+              label="Активен: по этому типу можно создавать тендеры"
+              control={<Switch checked={draft.is_active} onChange={(e) => edit({ is_active: e.target.checked })} />}
+            />
           )}
-          <Stack direction="row" spacing={2} sx={{ alignItems: 'center', flexWrap: 'wrap', rowGap: 1 }}>
-            <Button type="submit" variant="contained" disabled={busy || (type !== null && !dirty)}>{type ? 'Сохранить' : 'Создать'}</Button>
-            <Button onClick={() => setPreview(true)}>Предпросмотр</Button>
-            <WeightTotal stages={draft.stages} />
+        </Section>
+
+        <Stages stages={draft.stages} problem={problem} onChange={(stages, reordered) => edit({ stages }, reordered)} />
+        <Fields fields={draft.fields} stages={draft.stages} problem={problem} onChange={(fields, reordered) => edit({ fields }, reordered)} />
+
+        <Paper sx={{ p: 2, position: 'sticky', bottom: 8, zIndex: 1 }} elevation={4}>
+          <Stack spacing={2}>
+            <ErrorAlert error={error} />
+            {type && error?.code === 'TENDER_TYPE_CHANGED' && (
+              <Alert severity="info" action={<Button size="small" color="inherit" href={`${LIST}/${type.id}`} target="_blank" rel="noopener">Открыть новую версию</Button>}>
+                Ваши правки остались на этой странице. Новая версия откроется в отдельной вкладке, перенесите их туда.
+              </Alert>
+            )}
+            <Stack direction="row" spacing={2} sx={{ alignItems: 'center', flexWrap: 'wrap', rowGap: 1 }}>
+              <Button type="submit" variant="contained" disabled={busy || (type !== null && !dirty)}>{type ? 'Сохранить' : 'Создать'}</Button>
+              <Button onClick={() => setPreview(true)}>Предпросмотр</Button>
+              <WeightTotal stages={draft.stages} />
+            </Stack>
           </Stack>
-        </Stack>
-      </Paper>
-      {preview && <TenderTypePreview settings={toSettings(draft)} onClose={() => setPreview(false)} />}
-      {unsaved.dialog}
-    </Stack>
+        </Paper>
+        {preview && <TenderTypePreview settings={toSettings(draft)} onClose={() => setPreview(false)} />}
+        {unsaved.dialog}
+      </Stack>
+    </Page>
   );
 }
 
@@ -147,12 +147,11 @@ function actions<T>(list: T[], onChange: SetList<T>) {
 type RowButtonsProps = { name: string; index: number; count: number; onMove: (index: number, step: -1 | 1) => void; onRemove: (index: number) => void };
 
 function RowButtons({ name, index, count, onMove, onRemove }: RowButtonsProps) {
-  const small = { minWidth: 36 };
   return (
     <Stack direction="row" sx={{ flexShrink: 0 }}>
-      <Button size="small" sx={small} disabled={index === 0} aria-label={`Выше: ${name}`} title="Выше" onClick={() => onMove(index, -1)}>↑</Button>
-      <Button size="small" sx={small} disabled={index === count - 1} aria-label={`Ниже: ${name}`} title="Ниже" onClick={() => onMove(index, 1)}>↓</Button>
-      <Button size="small" sx={small} color="error" aria-label={`Удалить: ${name}`} title="Удалить" onClick={() => onRemove(index)}>✕</Button>
+      <IconButton disabled={index === 0} aria-label={`Выше: ${name}`} title="Выше" onClick={() => onMove(index, -1)}><ArrowUpward fontSize="small" /></IconButton>
+      <IconButton disabled={index === count - 1} aria-label={`Ниже: ${name}`} title="Ниже" onClick={() => onMove(index, 1)}><ArrowDownward fontSize="small" /></IconButton>
+      <IconButton color="error" aria-label={`Удалить: ${name}`} title="Удалить" onClick={() => onRemove(index)}><DeleteOutlined fontSize="small" /></IconButton>
     </Stack>
   );
 }

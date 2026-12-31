@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { Alert, Box, Button, Card, CardContent, Stack, TextField, Typography } from '@mui/material';
+import { Loading, Page } from '../Page';
+import { HINTS } from '../access';
 import { api } from '../api';
 import { ErrorAlert } from '../errors/ErrorAlert';
 import { useForm } from '../errors/useForm';
@@ -13,13 +15,12 @@ import { useUnsaved } from '../useUnsaved';
 export function PlatformSettings() {
   const { data, error, reload } = useLoad<Settings>('/api/admin/settings');
   return (
-    <Stack spacing={2} sx={{ maxWidth: 640, mx: 'auto' }}>
-      <Typography variant="h5" component="h1">Настройки площадки</Typography>
+    <Page title="Настройки площадки" hint={HINTS['/settings']} narrow>
       <Alert severity="info">Значения можно задать уже сейчас. Действовать они начнут вместе с тендерами и предложениями, этих разделов на площадке пока нет.</Alert>
       <ErrorAlert error={error} onRetry={reload} />
-      {!data && !error && <Typography>Загрузка…</Typography>}
+      {!data && !error && <Loading />}
       {data && <SettingsForm initial={data} />}
-    </Stack>
+    </Page>
   );
 }
 

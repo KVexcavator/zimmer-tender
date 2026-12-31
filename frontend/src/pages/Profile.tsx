@@ -1,13 +1,17 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
-import { Alert, Button, Card, CardContent, Stack, TextField, Typography } from '@mui/material';
+import { Alert, Button, Card, CardContent, Stack, TextField } from '@mui/material';
+import { Loading, Page } from '../Page';
 import { SupplierStatusLabel } from '../Status';
+import { SupplierNotice } from '../SupplierNotice';
+import { HINTS } from '../access';
 import { api } from '../api';
 import { ErrorAlert } from '../errors/ErrorAlert';
 import { useForm } from '../errors/useForm';
 import type { Supplier } from '../supplier';
 import { useLoad } from '../useLoad';
 
+const TITLE = 'Мой профиль';
 const EMPTY = { name: '', bin: '', address: '', phone: '', contact_person: '' };
 
 export function Profile() {
@@ -21,8 +25,7 @@ export function Profile() {
     setForm({ name: name ?? '', bin: bin ?? '', address, phone, contact_person });
   }, [supplier, setForm]);
 
-  if (loadError) return <ErrorAlert error={loadError} onRetry={reload} />;
-  if (!supplier) return <Typography>Загрузка…</Typography>;
+  if (loadError || !supplier) return <Page title={TITLE} hint={HINTS['/profile']} narrow>{loadError ? <ErrorAlert error={loadError} onRetry={reload} /> : <Loading />}</Page>;
 
   const blocked = supplier.status === 'blocked';
   const companyChanged = form.name.trim() !== supplier.name || form.bin !== supplier.bin;
@@ -50,32 +53,25 @@ export function Profile() {
   }
 
   return (
-    <Card sx={{ maxWidth: 600, mx: 'auto' }}>
-      <CardContent>
-        <Stack component="form" noValidate spacing={2} onSubmit={submit}>
-          <Stack direction="row" spacing={2} sx={{ alignItems: 'center' }}>
-            <Typography variant="h5" component="h1">Мой профиль</Typography>
-            <SupplierStatusLabel status={supplier.status} />
+    <Page title={TITLE} hint={HINTS['/profile']} status={<SupplierStatusLabel status={supplier.status} />} narrow>
+      {supplier.status !== 'accredited' && <SupplierNotice supplier={supplier} />}
+      <Card>
+        <CardContent>
+          <Stack component="form" noValidate spacing={2} onSubmit={submit}>
+            {supplier.status === 'accredited' && companyChanged && (
+              <Alert severity="warning">После смены названия или БИН аккредитация сбросится, профиль уйдёт на новую проверку.</Alert>
+            )}
+            <ErrorAlert error={error} />
+            {saved && <Alert severity="success">Профиль сохранён</Alert>}
+            <TextField required {...field('name', 'Название компании')} />
+            <TextField required {...field('bin', 'БИН', '12 цифр')} slotProps={{ htmlInput: { inputMode: 'numeric', maxLength: 12 } }} />
+            <TextField {...field('address', 'Адрес')} />
+            <TextField {...field('phone', 'Телефон')} />
+            <TextField {...field('contact_person', 'Контактное лицо')} />
+            {!blocked && <Button type="submit" variant="contained" disabled={busy}>Сохранить</Button>}
           </Stack>
-          {supplier.status === 'incomplete' && <Alert severity="info">Заполните компанию и БИН, чтобы пройти аккредитацию.</Alert>}
-          {supplier.status === 'pending' && <Alert severity="info">Менеджер проверяет профиль.</Alert>}
-          {supplier.status === 'rejected' && (
-            <Alert severity="warning">Причина отказа: {supplier.decision_reason}. Исправьте профиль, и он снова уйдёт на проверку.</Alert>
-          )}
-          {blocked && <Alert severity="error">Профиль заблокирован, изменить его нельзя. Причина: {supplier.decision_reason}</Alert>}
-          {supplier.status === 'accredited' && companyChanged && (
-            <Alert severity="warning">После смены названия или БИН аккредитация сбросится, профиль уйдёт на новую проверку.</Alert>
-          )}
-          <ErrorAlert error={error} />
-          {saved && <Alert severity="success">Профиль сохранён</Alert>}
-          <TextField required {...field('name', 'Название компании')} />
-          <TextField required {...field('bin', 'БИН', '12 цифр')} slotProps={{ htmlInput: { inputMode: 'numeric', maxLength: 12 } }} />
-          <TextField {...field('address', 'Адрес')} />
-          <TextField {...field('phone', 'Телефон')} />
-          <TextField {...field('contact_person', 'Контактное лицо')} />
-          {!blocked && <Button type="submit" variant="contained" disabled={busy}>Сохранить</Button>}
-        </Stack>
-      </CardContent>
-    </Card>
+        </CardContent>
+      </Card>
+    </Page>
   );
 }

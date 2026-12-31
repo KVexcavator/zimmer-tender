@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { Alert, Button, Card, CardContent, Stack, Typography } from '@mui/material';
+import { Alert, Box, Button, Card, CardContent, Stack } from '@mui/material';
 import { useNavigate } from 'react-router-dom';
+import { Page } from '../Page';
 import { PasswordField } from '../PasswordField';
 import { api } from '../api';
 import { ErrorAlert } from '../errors/ErrorAlert';
@@ -34,19 +35,22 @@ export function Password() {
   }
 
   return (
-    <Card sx={{ maxWidth: 480, mx: 'auto' }}>
-      <CardContent>
-        <Stack component="form" spacing={2} onSubmit={submit}>
-          <Typography variant="h5" component="h1">Смена пароля</Typography>
-          {forced && <Alert severity="warning">Пароль временный. Задайте свой, чтобы продолжить работу.</Alert>}
-          <ErrorAlert error={error} />
-          {changed && <Alert severity="success">Пароль изменён, остальные сессии завершены</Alert>}
-          <PasswordField label={forced ? 'Временный пароль' : 'Текущий пароль'} {...field('current_password')} autoComplete="current-password" />
-          <PasswordField label="Новый пароль" {...field('password', 'Не короче 8 символов')} autoComplete="new-password" minLength={8} />
-          <PasswordField label="Новый пароль ещё раз" {...field('repeat')} error={mismatch} helperText={mismatch ? CLIENT_TEXTS.PASSWORDS_DIFFER : undefined} autoComplete="new-password" />
-          <Button type="submit" variant="contained" disabled={busy || mismatch}>Сменить пароль</Button>
-        </Stack>
-      </CardContent>
-    </Card>
+    <Box sx={forced ? { maxWidth: 640, mx: 'auto' } : undefined}>
+      <Page title="Смена пароля" hint="После смены вход на других устройствах завершится" narrow>
+        <Card>
+          <CardContent>
+            <Stack component="form" spacing={2} onSubmit={submit}>
+              {forced && <Alert severity="warning">Пароль временный. Задайте свой, чтобы продолжить работу.</Alert>}
+              <ErrorAlert error={error} />
+              {changed && <Alert severity="success">Пароль изменён, остальные сессии завершены</Alert>}
+              <PasswordField label={forced ? 'Временный пароль' : 'Текущий пароль'} {...field('current_password')} autoComplete="current-password" />
+              <PasswordField label="Новый пароль" {...field('password', 'Не короче 8 символов')} autoComplete="new-password" minLength={8} />
+              <PasswordField label="Новый пароль ещё раз" {...field('repeat')} error={mismatch} helperText={mismatch ? CLIENT_TEXTS.PASSWORDS_DIFFER : undefined} autoComplete="new-password" />
+              <Button type="submit" variant="contained" disabled={busy || mismatch}>Сменить пароль</Button>
+            </Stack>
+          </CardContent>
+        </Card>
+      </Page>
+    </Box>
   );
 }

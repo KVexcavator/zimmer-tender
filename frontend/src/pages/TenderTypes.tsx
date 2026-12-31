@@ -1,5 +1,7 @@
-import { Alert, Button, Link, Paper, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography } from '@mui/material';
+import { Alert, Button, Link, Paper, Table, TableBody, TableCell, TableContainer, TableHead, TableRow } from '@mui/material';
 import { Link as RouterLink, useLocation } from 'react-router-dom';
+import { Empty, Loading, Note, Page, TextCell } from '../Page';
+import { HINTS } from '../access';
 import { Status } from '../Status';
 import { ErrorAlert } from '../errors/ErrorAlert';
 import { STAGES } from '../tenderType';
@@ -11,15 +13,12 @@ export function TenderTypes() {
   const saved = (useLocation().state as { saved?: string } | null)?.saved;
 
   return (
-    <Stack spacing={2}>
-      <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center' }}>
-        <Typography variant="h5" component="h1">Типы тендеров</Typography>
-        <Button variant="contained" component={RouterLink} to="/tender-types/new">Создать тип</Button>
-      </Stack>
+    <Page title="Типы тендеров" hint={HINTS['/tender-types']} action={<Button variant="contained" component={RouterLink} to="/tender-types/new">Создать тип</Button>}>
       {saved && <Alert severity="success">{saved}</Alert>}
       <ErrorAlert error={error} onRetry={reload} />
-      {!types && !error && <Typography>Загрузка…</Typography>}
-      {types && (
+      {!types && !error && <Loading />}
+      {types?.length === 0 && <Empty title="Типов пока нет" text="Создайте первый: по нему менеджер будет собирать тендер." />}
+      {types && types.length > 0 && (
         <TableContainer component={Paper}>
           <Table>
             <TableHead>
@@ -34,21 +33,20 @@ export function TenderTypes() {
             <TableBody>
               {types.map(({ id, title, is_active, version, settings }) => (
                 <TableRow key={id} sx={{ verticalAlign: 'top' }}>
-                  <TableCell sx={{ overflowWrap: 'anywhere' }}>
+                  <TextCell>
                     <Link component={RouterLink} to={`/tender-types/${id}`}>{title}</Link>
-                    <Typography variant="body2" color="textSecondary">{settings.description}</Typography>
-                  </TableCell>
+                    <Note>{settings.description}</Note>
+                  </TextCell>
                   <TableCell>{settings.stages.map((stage) => <div key={stage.kind}>{STAGES[stage.kind]}</div>)}</TableCell>
                   <TableCell>{settings.fields.length}</TableCell>
                   <TableCell>{version}</TableCell>
                   <TableCell>{is_active ? <Status label="Активен" tone="success" /> : <Status label="Отключён" />}</TableCell>
                 </TableRow>
               ))}
-              {types.length === 0 && <TableRow><TableCell colSpan={5}>Типов пока нет</TableCell></TableRow>}
             </TableBody>
           </Table>
         </TableContainer>
       )}
-    </Stack>
+    </Page>
   );
 }

@@ -28,6 +28,7 @@ export const theme = createTheme({
   shape: { borderRadius: 10 },
   typography: {
     fontFamily: '"Golos Text Variable", "Segoe UI", Roboto, Arial, sans-serif',
+    h4: { fontWeight: 600, fontSize: 'clamp(1.375rem, 1.1rem + 1.2vw, 1.75rem)' },
     h5: { fontWeight: 600 },
     h6: { fontWeight: 600 },
     subtitle1: { fontWeight: 600 },
@@ -38,11 +39,12 @@ export const theme = createTheme({
     MuiButton: { defaultProps: { disableElevation: true } },
     MuiPaper: { styleOverrides: { elevation1: { boxShadow: CARD_SHADOW } } },
     MuiCard: { styleOverrides: { root: { borderRadius: 18 } } },
+    MuiCardContent: { styleOverrides: { root: ({ theme }) => ({ '&, &:last-child': { padding: 16, [theme.breakpoints.up('sm')]: { padding: 24 } } }) } },
     MuiTableContainer: { styleOverrides: { root: { borderRadius: 18 } } },
     MuiTableCell: {
       styleOverrides: {
         // Свой цвет линии: стандартный почти не виден.
-        root: ({ theme }) => ({ borderBottomColor: theme.palette.divider }),
+        root: ({ theme }) => ({ borderBottomColor: theme.palette.divider, [theme.breakpoints.down('sm')]: { paddingInline: 10 }, [theme.breakpoints.up('sm')]: { '&:first-of-type': { paddingLeft: 24 }, '&:last-of-type': { paddingRight: 24 } } }),
         head: ({ theme }) => ({ fontWeight: 600, color: theme.palette.text.secondary }),
       },
     },

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Button, Link, Paper, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography } from '@mui/material';
+import { Alert, Button, Link, Paper, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography } from '@mui/material';
 import { Link as RouterLink } from 'react-router-dom';
+import { Page } from '../Page';
+import { HINTS } from '../access';
 import { Status } from '../Status';
 import { api } from '../api';
 import { ErrorAlert } from '../errors/ErrorAlert';
@@ -47,11 +49,7 @@ export function System() {
   }
 
   return (
-    <Stack spacing={2}>
-      <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center' }}>
-        <Typography variant="h5" component="h1">Состояние системы</Typography>
-        <Button disabled={busy} onClick={reload}>Проверить снова</Button>
-      </Stack>
+    <Page title="Состояние системы" hint={HINTS['/status']} action={<Button variant="outlined" disabled={busy} onClick={reload}>Проверить снова</Button>}>
       {!checked && <Typography>Проверяем…</Typography>}
       {checked && (
         <>
@@ -67,7 +65,7 @@ export function System() {
           <Typography variant="body2" color="textSecondary">Проверено {formatTime(checked.at)} (UTC+5), обновляется само каждые 10 секунд</Typography>
         </>
       )}
-    </Stack>
+    </Page>
   );
 }
 

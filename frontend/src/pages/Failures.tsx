@@ -1,6 +1,8 @@
 import { useState } from 'react';
-import { Alert, Box, Button, Paper, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography } from '@mui/material';
+import { Alert, Box, Button, Card, CardContent, Paper, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField } from '@mui/material';
 import { useSearchParams } from 'react-router-dom';
+import { Loading, Note, Page, TextCell } from '../Page';
+import { HINTS } from '../access';
 import { CopyButton } from '../errors/CopyButton';
 import { ErrorAlert } from '../errors/ErrorAlert';
 import { FAILURE_CODES, NO_FILTER, SOURCES, failureReport, failuresPath, requestNumber } from '../failures';
@@ -23,11 +25,7 @@ export function Failures() {
   }
 
   return (
-    <Stack spacing={2}>
-      <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center' }}>
-        <Typography variant="h5" component="h1">Журнал сбоев</Typography>
-        <Button disabled={busy} onClick={reload}>Обновить</Button>
-      </Stack>
+    <Page title="Журнал сбоев" hint={HINTS['/errors']} action={<Button variant="outlined" disabled={busy} onClick={reload}>Обновить</Button>}>
       <Filters filter={filter} onChange={change} />
       {items && items.length > 0 && (
         <TableContainer component={Paper}>
@@ -47,15 +45,15 @@ export function Failures() {
           </Table>
         </TableContainer>
       )}
-      {items?.length === 0 && <Empty filter={filter} />}
-      {!items && !error && <Typography>Загрузка…</Typography>}
+      {items?.length === 0 && <NoFailures filter={filter} />}
+      {!items && !error && <Loading />}
       <ErrorAlert error={error} onRetry={retry} />
       {items && hasMore && !error && <Button variant="outlined" disabled={busy} onClick={more}>Показать ещё</Button>}
-    </Stack>
+    </Page>
   );
 }
 
-function Empty({ filter }: { filter: FailureFilter }) {
+function NoFailures({ filter }: { filter: FailureFilter }) {
   const path = failuresPath(filter);
   const number = requestNumber(filter.request);
   if (path === failuresPath(NO_FILTER)) return <Alert severity="success">Сбоев нет</Alert>;
@@ -80,11 +78,9 @@ function FailureRow({ failure, startOpen }: { failure: Failure; startOpen: boole
     <TableRow sx={{ verticalAlign: 'top' }}>
       <TableCell sx={{ whiteSpace: 'nowrap' }}>{formatTime(failure.occurred_at)}</TableCell>
       <TableCell sx={{ fontFamily: 'monospace' }}>{failure.request_id}</TableCell>
-      <TableCell sx={{ overflowWrap: 'anywhere' }}>
+      <TextCell>
         {FAILURE_CODES[failure.code] ?? failure.code}
-        <Typography variant="caption" sx={{ display: 'block' }}>
-          {SOURCES[failure.source] ?? failure.source}{failure.path && `: ${failure.method} ${failure.path}`}
-        </Typography>
+        <Note>{SOURCES[failure.source] ?? failure.source}{failure.path && `: ${failure.method} ${failure.path}`}</Note>
         <Button size="small" sx={{ display: 'block', p: 0, minWidth: 0 }} aria-expanded={open} onClick={() => setOpen(!open)}>
           {open ? 'Скрыть' : 'Причина'}
         </Button>
@@ -94,10 +90,10 @@ function FailureRow({ failure, startOpen }: { failure: Failure; startOpen: boole
             <CopyButton text={failureReport(failure)} />
           </Stack>
         )}
-      </TableCell>
+      </TextCell>
       <TableCell>
         {failure.user_name ?? (failure.user_id === null ? '—' : `№${failure.user_id}`)}
-        {failure.user_email && <Typography variant="caption" sx={{ display: 'block' }}>{failure.user_email}</Typography>}
+        {failure.user_email && <Note>{failure.user_email}</Note>}
       </TableCell>
       <TableCell>{failure.app_version}</TableCell>
     </TableRow>
@@ -108,7 +104,7 @@ function Filters({ filter, onChange }: { filter: FailureFilter; onChange: (filte
   const set = (change: Partial<FailureFilter>) => onChange({ ...filter, ...change });
   const unfinished = filter.request.trim() !== '' && requestNumber(filter.request) === null;
   return (
-    <Stack spacing={1}>
+    <Card><CardContent><Stack spacing={1}>
       <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr', md: 'repeat(3, 1fr)' } }}>
         <TextField
           size="small"
@@ -123,6 +119,6 @@ function Filters({ filter, onChange }: { filter: FailureFilter; onChange: (filte
         <DateField label="По дату" value={filter.to} onChange={(to) => set({ to })} />
       </Box>
       <Button sx={{ alignSelf: 'flex-end' }} onClick={() => onChange(NO_FILTER)}>Сбросить фильтры</Button>
-    </Stack>
+    </Stack></CardContent></Card>
   );
 }

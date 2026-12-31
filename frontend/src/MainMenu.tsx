@@ -1,34 +1,11 @@
-import type { SvgIconComponent } from '@mui/icons-material';
-import BusinessOutlined from '@mui/icons-material/BusinessOutlined';
-import CategoryOutlined from '@mui/icons-material/CategoryOutlined';
 import Close from '@mui/icons-material/Close';
-import DescriptionOutlined from '@mui/icons-material/DescriptionOutlined';
-import GroupOutlined from '@mui/icons-material/GroupOutlined';
-import HistoryOutlined from '@mui/icons-material/HistoryOutlined';
-import HomeOutlined from '@mui/icons-material/HomeOutlined';
-import MonitorHeartOutlined from '@mui/icons-material/MonitorHeartOutlined';
-import ReportProblemOutlined from '@mui/icons-material/ReportProblemOutlined';
-import StorefrontOutlined from '@mui/icons-material/StorefrontOutlined';
-import TuneOutlined from '@mui/icons-material/TuneOutlined';
 import { Box, Drawer, IconButton, List, ListItem, ListItemButton, ListItemIcon, ListItemText, ListSubheader, Stack } from '@mui/material';
 import { Link, matchPath, useLocation } from 'react-router-dom';
 import { Brand } from './Brand';
-import type { MenuEntry, MenuItem, MenuPath } from './access';
+import type { MenuEntry, MenuItem } from './access';
+import { PAGE_ICONS } from './pageIcons';
 
 const WIDTH = 264;
-
-const ICONS: Record<MenuPath, SvgIconComponent> = {
-  '/': HomeOutlined,
-  '/profile': BusinessOutlined,
-  '/suppliers': StorefrontOutlined,
-  '/users': GroupOutlined,
-  '/tender-types': DescriptionOutlined,
-  '/categories': CategoryOutlined,
-  '/settings': TuneOutlined,
-  '/audit': HistoryOutlined,
-  '/errors': ReportProblemOutlined,
-  '/status': MonitorHeartOutlined,
-};
 
 type Props = { entries: MenuEntry[]; open: boolean; onClose: () => void };
 
@@ -69,7 +46,7 @@ function Items({ title, pages, onSelect }: { title?: string; pages: MenuItem[]; 
       {pages.map(({ path, title: page }) => {
         // Вложенная страница тоже считается: `/tender-types/7` относится к «Типам тендеров».
         const current = matchPath({ path, end: path === '/' }, pathname) !== null;
-        const Icon = ICONS[path];
+        const Icon = PAGE_ICONS[path];
         return (
           <ListItem key={path} disablePadding>
             <ListItemButton component={Link} to={path} selected={current} aria-current={current ? 'page' : undefined} onClick={onSelect}>
