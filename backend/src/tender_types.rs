@@ -123,12 +123,7 @@ pub async fn create(
     let (title, settings) = checked(&body.title, body.settings)?;
 
     let mut tx = state.pool.begin().await?;
-    let (id, version): (i64, i32) =
-        sqlx::query_as("INSERT INTO tender_types (title) VALUES ($1) RETURNING id, version")
-            .bind(&title)
-            .fetch_one(&mut *tx)
-            .await?;
-    add_version(&mut tx, id, version, &settings, access.0.id).await?;
+    let (id, version) = insert(&mut tx, &title, &settings, Some(access.0.id)).await?;
     crate::audit::record(
         &mut tx,
         Some(access.0.id),
@@ -213,7 +208,7 @@ pub async fn update(
     .bind(id)
     .fetch_one(&mut *tx)
     .await?;
-    add_version(&mut tx, id, next, &settings, access.0.id).await?;
+    add_version(&mut tx, id, next, &settings, Some(access.0.id)).await?;
     // Сама настройка в журнал не копируется: обе версии остаются в базе.
     crate::audit::record(
         &mut tx,
@@ -241,6 +236,32 @@ pub async fn update(
     }))
 }
 
+/// Готовый тип от команды `seed`. Проходит те же проверки, что и ввод администратора.
+pub async fn add_ready(
+    conn: &mut sqlx::PgConnection,
+    title: &str,
+    settings: TenderTypeSettings,
+) -> Result<(), ApiError> {
+    let (title, settings) = checked(title, settings)?;
+    insert(conn, &title, &settings, None).await?;
+    Ok(())
+}
+
+async fn insert(
+    conn: &mut sqlx::PgConnection,
+    title: &str,
+    settings: &TenderTypeSettings,
+    author: Option<i64>,
+) -> Result<(i64, i32), sqlx::Error> {
+    let (id, version): (i64, i32) =
+        sqlx::query_as("INSERT INTO tender_types (title) VALUES ($1) RETURNING id, version")
+            .bind(title)
+            .fetch_one(&mut *conn)
+            .await?;
+    add_version(conn, id, version, settings, author).await?;
+    Ok((id, version))
+}
+
 /// Название и настройка без лишних пробелов или ошибки всех полей сразу.
 fn checked(
     title: &str,
@@ -261,7 +282,7 @@ async fn add_version(
     type_id: i64,
     version: i32,
     settings: &TenderTypeSettings,
-    author: i64,
+    author: Option<i64>,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO tender_type_versions (type_id, version, settings, created_by) \
