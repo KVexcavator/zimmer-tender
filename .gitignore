@@ -6,3 +6,4 @@ frontend/dist/
 *.log
 infra/s3.json
 notes/draft.txt
+notes/style/*
