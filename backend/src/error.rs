@@ -98,6 +98,19 @@ pub enum FieldCode {
     Wrong,
     NotAllowed,
     Taken,
+    /// Повтор внутри одного списка.
+    Duplicate,
+    /// Имя поля: латиница, цифры и `_`.
+    KeyFormat,
+    /// Поле поставщика видят только сотрудники.
+    StaffOnly,
+    TwoOptions,
+    /// В типе тендера нет такого поля.
+    Unknown,
+    SingleLine,
+    IntegerFormat,
+    AmountFormat,
+    DateFormat,
 }
 
 impl FieldCode {
@@ -124,10 +137,10 @@ pub struct FieldError {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ErrorResponse {
     pub code: ErrorCode,
-    /// Ошибки отдельных полей запроса по имени поля.
+    /// Ошибки отдельных полей по имени. Вложенное поле задано путём: `settings.fields.0.title`.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     #[schema(required = false, value_type = BTreeMap<String, FieldError>, example = json!({"bin": {"code": "BIN_FORMAT", "params": {"length": 12}}}))]
-    pub fields: BTreeMap<&'static str, FieldError>,
+    pub fields: BTreeMap<String, FieldError>,
     /// Номер обращения. Он же в заголовке `x-request-id` и в журнале сбоев.
     #[schema(example = "7f3a9c21")]
     pub request_id: String,
@@ -137,7 +150,7 @@ pub struct ErrorResponse {
 #[derive(Debug)]
 pub struct ApiError {
     code: ErrorCode,
-    fields: BTreeMap<&'static str, FieldCode>,
+    fields: BTreeMap<String, FieldCode>,
     cause: Option<String>,
 }
 
@@ -147,8 +160,8 @@ impl ApiError {
         Self::from(ErrorCode::InternalError).caused_by(cause)
     }
 
-    pub fn on_field(mut self, field: &'static str, code: FieldCode) -> Self {
-        self.fields.insert(field, code);
+    pub fn on_field(mut self, field: &str, code: FieldCode) -> Self {
+        self.fields.insert(field.to_string(), code);
         self
     }
 
@@ -169,7 +182,7 @@ impl ApiError {
         let fields = self.fields.iter().map(|(name, code)| {
             let params = code.params();
             (
-                *name,
+                name.clone(),
                 FieldError {
                     code: *code,
                     params,
@@ -262,17 +275,17 @@ impl IntoResponse for ApiError {
 
 /// Собирает ошибки всех полей, чтобы показать их разом.
 #[derive(Default)]
-pub struct FieldErrors(BTreeMap<&'static str, FieldCode>);
+pub struct FieldErrors(BTreeMap<String, FieldCode>);
 
 impl FieldErrors {
     /// Запоминает первую ошибку поля.
-    pub fn require(&mut self, valid: bool, field: &'static str, code: FieldCode) {
+    pub fn require(&mut self, valid: bool, field: impl Into<String>, code: FieldCode) {
         if !valid {
-            self.0.entry(field).or_insert(code);
+            self.0.entry(field.into()).or_insert(code);
         }
     }
 
-    pub fn filled(&mut self, field: &'static str, value: &str) {
+    pub fn filled(&mut self, field: impl Into<String>, value: &str) {
         self.require(!value.trim().is_empty(), field, FieldCode::Required);
     }
 

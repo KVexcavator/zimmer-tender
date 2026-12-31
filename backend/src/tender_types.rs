@@ -13,6 +13,7 @@ use crate::audit::{AuditAction, AuditObject};
 use crate::auth::AdminAccess;
 use crate::error::{ApiError, ErrorCode, ErrorResponse, FieldErrors};
 use crate::extract::{ApiJson, ApiPath};
+use crate::tender_fields::{FieldSpec, check_specs};
 
 /// Настройка типа, хранится в JSONB. Новый раздел добавляется с `#[serde(default)]`:
 /// прежние версии написаны без него и должны читаться.
@@ -21,12 +22,16 @@ use crate::extract::{ApiJson, ApiPath};
 pub struct TenderTypeSettings {
     /// Пояснение для менеджера: когда выбирать этот тип.
     description: String,
+    /// Поля в порядке показа.
+    #[serde(default)]
+    fields: Vec<FieldSpec>,
 }
 
 impl TenderTypeSettings {
     fn trimmed(self) -> Self {
         Self {
             description: self.description.trim().to_string(),
+            fields: self.fields.into_iter().map(FieldSpec::trimmed).collect(),
         }
     }
 }
@@ -110,8 +115,7 @@ pub async fn create(
     access: AdminAccess,
     ApiJson(body): ApiJson<CreateTenderTypeRequest>,
 ) -> Result<(StatusCode, Json<TenderType>), ApiError> {
-    let title = checked_title(&body.title)?;
-    let settings = body.settings.trimmed();
+    let (title, settings) = checked(&body.title, body.settings)?;
 
     let mut tx = state.pool.begin().await?;
     let (id, version): (i64, i32) =
@@ -168,8 +172,7 @@ pub async fn update(
     ApiPath(id): ApiPath<i64>,
     ApiJson(body): ApiJson<UpdateTenderTypeRequest>,
 ) -> Result<Json<TenderType>, ApiError> {
-    let title = checked_title(&body.title)?;
-    let settings = body.settings.trimmed();
+    let (title, settings) = checked(&body.title, body.settings)?;
 
     let mut tx = state.pool.begin().await?;
     // Блокировка отдельно от чтения настройки: дождавшись соседа, видим уже его версию.
@@ -233,11 +236,17 @@ pub async fn update(
     }))
 }
 
-fn checked_title(title: &str) -> Result<String, ApiError> {
+/// Название и настройка без лишних пробелов или ошибки всех полей сразу.
+fn checked(
+    title: &str,
+    settings: TenderTypeSettings,
+) -> Result<(String, TenderTypeSettings), ApiError> {
+    let settings = settings.trimmed();
     let mut errors = FieldErrors::default();
     errors.filled("title", title);
+    check_specs(&settings.fields, "settings.fields", &mut errors);
     errors.finish()?;
-    Ok(title.trim().to_string())
+    Ok((title.trim().to_string(), settings))
 }
 
 async fn add_version(

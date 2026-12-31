@@ -100,7 +100,10 @@ async fn setup(pool: &PgPool, state: &AppState) -> (Vec<(&'static str, String)>,
     assert_eq!(created["title"], "Товары");
     assert_eq!(created["is_active"], true);
     assert_eq!(created["version"], 1);
-    assert_eq!(created["settings"], json!({"description": "Поставка"}));
+    assert_eq!(
+        created["settings"],
+        json!({"description": "Поставка", "fields": []})
+    );
     (admin, format!("{URI}/{}", created["id"]))
 }
 
@@ -146,9 +149,9 @@ async fn tender_types_every_save_adds_version_and_keeps_old(pool: PgPool) {
     assert_eq!(
         versions(&pool).await,
         [
-            (1, json!({"description": "Поставка"})),
-            (2, json!({"description": "Другое"})),
-            (3, json!({"description": "Другое"})),
+            (1, json!({"description": "Поставка", "fields": []})),
+            (2, json!({"description": "Другое", "fields": []})),
+            (3, json!({"description": "Другое", "fields": []})),
         ]
     );
 
@@ -349,5 +352,140 @@ async fn tender_types_audit_failure_rolls_back(pool: PgPool) {
     assert_eq!(list.as_array().unwrap().len(), 1);
     assert_eq!(list[0]["title"], "Товары");
     assert_eq!(list[0]["version"], 1);
+    assert_eq!(versions(&pool).await.len(), 1);
+}
+
+fn field(key: &str, kind: &str, filled_by: &str, visible_to: &str, options: Value) -> Value {
+    json!({
+        "key": key, "title": " Поле ", "kind": kind, "required": true,
+        "filled_by": filled_by, "visible_to": visible_to, "options": options,
+    })
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn tender_types_fields_are_saved_in_order(pool: PgPool) {
+    let state = test_state(pool.clone()).await;
+    let (admin, uri) = setup(&pool, &state).await;
+    let fields = json!([
+        field("place", "string", "manager", "everyone", json!([])),
+        field("notes", "text", "manager", "participants", json!([])),
+        field("count", "integer", "manager", "staff", json!([])),
+        field("budget", "amount", "manager", "staff", json!([])),
+        field("start", "date", "manager", "everyone", json!([])),
+        field("vat", "boolean", "manager", "everyone", json!([])),
+        field(
+            "terms",
+            "choice",
+            "supplier",
+            "staff",
+            json!([" Опт ", "Розница"])
+        ),
+    ]);
+    let mut body = edit("Товары", true, 1, "");
+    body["settings"]["fields"] = fields.clone();
+    let (status, saved) = send(&state, "PUT", &uri, &admin, body).await;
+    assert_eq!(status, 200, "{saved}");
+
+    let mut expected = fields;
+    for spec in expected.as_array_mut().unwrap() {
+        spec["title"] = json!("Поле");
+    }
+    expected[6]["options"] = json!(["Опт", "Розница"]);
+    let (_, list) = send(&state, "GET", URI, &admin, json!({})).await;
+    assert_eq!(list[0]["settings"]["fields"], expected);
+
+    // Первая версия сохранена до появления полей и читается по-прежнему.
+    sqlx::query("UPDATE tender_type_versions SET settings = settings - 'fields' WHERE version = 2")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (status, list) = send(&state, "GET", URI, &admin, json!({})).await;
+    assert_eq!((status, &list[0]["settings"]["fields"]), (200, &json!([])));
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn tender_types_field_errors_name_exact_place(pool: PgPool) {
+    let state = test_state(pool.clone()).await;
+    let (admin, uri) = setup(&pool, &state).await;
+    let good = field("ok", "string", "manager", "everyone", json!([]));
+    let mut untitled = field("a", "string", "manager", "staff", json!([]));
+    untitled["title"] = json!(" ");
+    let long = "a".repeat(41);
+    let cases = [
+        (untitled, "title", "REQUIRED"),
+        (
+            field("Ключ", "string", "manager", "staff", json!([])),
+            "key",
+            "KEY_FORMAT",
+        ),
+        (
+            field("", "string", "manager", "staff", json!([])),
+            "key",
+            "KEY_FORMAT",
+        ),
+        (
+            field(&long, "string", "manager", "staff", json!([])),
+            "key",
+            "KEY_FORMAT",
+        ),
+        (
+            field("ok", "string", "manager", "staff", json!([])),
+            "key",
+            "DUPLICATE",
+        ),
+        (
+            field("a", "string", "supplier", "everyone", json!([])),
+            "visible_to",
+            "STAFF_ONLY",
+        ),
+        (
+            field("a", "string", "supplier", "participants", json!([])),
+            "visible_to",
+            "STAFF_ONLY",
+        ),
+        (
+            field("a", "choice", "manager", "staff", json!(["Одно"])),
+            "options",
+            "TWO_OPTIONS",
+        ),
+        (
+            field("a", "string", "manager", "staff", json!(["Б", "В"])),
+            "options",
+            "NOT_ALLOWED",
+        ),
+        (
+            field("a", "choice", "manager", "staff", json!(["Б", " Б "])),
+            "options.1",
+            "DUPLICATE",
+        ),
+        (
+            field("a", "choice", "manager", "staff", json!(["Б", ""])),
+            "options.1",
+            "REQUIRED",
+        ),
+    ];
+    for (bad, place, code) in cases {
+        let name = bad.to_string();
+        let mut body = edit("Товары", true, 1, "");
+        body["settings"]["fields"] = json!([good, bad]);
+        let (status, response) = send(&state, "PUT", &uri, &admin, body).await;
+        assert_eq!(
+            (status, &response["code"]),
+            (400, &json!("VALIDATION_ERROR")),
+            "{name}"
+        );
+        let path = format!("settings.fields.1.{place}");
+        assert_eq!(response["fields"], json!({path: {"code": code}}), "{name}");
+    }
+
+    // Неизвестный вид и лишний ключ это ошибка запроса, а не формы.
+    let mut extra = good.clone();
+    extra["x"] = json!(1);
+    for bad in [field("a", "file", "manager", "staff", json!([])), extra] {
+        let mut body = edit("Товары", true, 1, "");
+        body["settings"]["fields"] = json!([bad]);
+        let (status, response) = send(&state, "PUT", &uri, &admin, body).await;
+        assert_eq!((status, &response["code"]), (400, &json!("BAD_REQUEST")));
+    }
     assert_eq!(versions(&pool).await.len(), 1);
 }

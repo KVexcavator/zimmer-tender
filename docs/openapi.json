@@ -2130,7 +2130,7 @@
           },
           "fields": {
             "type": "object",
-            "description": "Ошибки отдельных полей запроса по имени поля.",
+            "description": "Ошибки отдельных полей по имени. Вложенное поле задано путём: `settings.fields.0.title`.",
             "additionalProperties": {
               "$ref": "#/components/schemas/FieldError"
             },
@@ -2172,7 +2172,16 @@
           "SAME_AS_CURRENT",
           "WRONG",
           "NOT_ALLOWED",
-          "TAKEN"
+          "TAKEN",
+          "DUPLICATE",
+          "KEY_FORMAT",
+          "STAFF_ONLY",
+          "TWO_OPTIONS",
+          "UNKNOWN",
+          "SINGLE_LINE",
+          "INTEGER_FORMAT",
+          "AMOUNT_FORMAT",
+          "DATE_FORMAT"
         ]
       },
       "FieldError": {
@@ -2199,6 +2208,70 @@
             }
           }
         }
+      },
+      "FieldKind": {
+        "type": "string",
+        "description": "Вид значения. В скобках то, что передаётся в JSON.",
+        "enum": [
+          "string",
+          "text",
+          "integer",
+          "amount",
+          "date",
+          "boolean",
+          "choice"
+        ]
+      },
+      "FieldSpec": {
+        "type": "object",
+        "description": "Описание поля. Порядок полей в списке и есть порядок на экране.",
+        "required": [
+          "key",
+          "title",
+          "kind",
+          "required",
+          "filled_by",
+          "visible_to"
+        ],
+        "properties": {
+          "filled_by": {
+            "$ref": "#/components/schemas/FilledBy"
+          },
+          "key": {
+            "type": "string",
+            "description": "Имя, под которым хранится значение: латинские буквы, цифры и `_`, не длиннее 40."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/FieldKind"
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Варианты для `choice`, не меньше двух. У остальных видов список пуст."
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "title": {
+            "type": "string",
+            "description": "Подпись на экране."
+          },
+          "visible_to": {
+            "$ref": "#/components/schemas/VisibleTo",
+            "description": "Для поля поставщика допустимо только `staff`: чужое предложение другим не видно."
+          }
+        },
+        "additionalProperties": false
+      },
+      "FilledBy": {
+        "type": "string",
+        "description": "Кто заполняет поле.",
+        "enum": [
+          "manager",
+          "supplier"
+        ]
       },
       "HealthResponse": {
         "type": "object",
@@ -2731,6 +2804,13 @@
           "description": {
             "type": "string",
             "description": "Пояснение для менеджера: когда выбирать этот тип."
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FieldSpec"
+            },
+            "description": "Поля в порядке показа."
           }
         },
         "additionalProperties": false
@@ -2826,6 +2906,15 @@
             "type": "string"
           }
         }
+      },
+      "VisibleTo": {
+        "type": "string",
+        "description": "Кто видит значение. Поставщик своё предложение видит всегда.",
+        "enum": [
+          "everyone",
+          "participants",
+          "staff"
+        ]
       }
     },
     "securitySchemes": {

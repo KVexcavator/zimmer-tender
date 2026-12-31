@@ -8,7 +8,10 @@ pub mod error_log;
 mod extract;
 pub mod http;
 mod listing;
-#[expect(dead_code, reason = "деньги нужны закупкам, их ещё нет")]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "деньги нужны закупкам, их ещё нет")
+)]
 mod money;
 pub mod openapi;
 pub mod scheduler;
@@ -17,6 +20,7 @@ pub mod server;
 pub mod storage;
 mod suppliers;
 mod system;
+mod tender_fields;
 mod tender_types;
 
 use sqlx::PgPool;
