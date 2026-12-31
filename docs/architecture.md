@@ -21,6 +21,7 @@
 | `auth.rs` | Вход, сессии, проверка ролей |
 | `admin.rs` | Управление пользователями |
 | `suppliers.rs` | Профиль и аккредитация |
+| `categories.rs` | [Категории закупок](categories.md) |
 | `settings.rs` | [Настройки площадки](settings.md) |
 | `tender_types.rs` | [Типы тендеров](tender-types.md) и их версии |
 | `tender_fields.rs`, `tender_stages.rs` | Поля типа с проверкой значений; этапы, критерии и документы |

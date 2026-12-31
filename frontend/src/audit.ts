@@ -34,6 +34,8 @@ export const ACTIONS: Record<string, string> = {
   'supplier.decision': 'Решение по аккредитации',
   'tender_type.create': 'Создание типа тендера',
   'tender_type.update': 'Изменение типа тендера',
+  'category.create': 'Создание категории',
+  'category.update': 'Изменение категории',
   'settings.update': 'Изменение настроек площадки',
 };
 
@@ -44,11 +46,12 @@ export const OBJECTS: Record<string, string> = {
   user: 'Пользователь',
   supplier: 'Поставщик',
   tender_type: 'Тип тендера',
+  category: 'Категория',
   settings: 'Настройки площадки',
 };
 
 /** Объекты, у которых есть номер. */
-export const NUMBERED = ['user', 'supplier', 'tender_type'];
+export const NUMBERED = ['user', 'supplier', 'tender_type', 'category'];
 
 export function objectText({ object_type, object_id, object_name }: AuditEvent): string {
   if (object_id === null) return '—';

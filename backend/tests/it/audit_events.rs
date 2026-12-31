@@ -99,7 +99,7 @@ async fn login(state: &AppState, email: &str, password: &str) -> (u16, Value, Op
     send(state, "POST", "/api/auth/login", &[], body).await
 }
 
-const EVENTS: [&str; 16] = [
+const EVENTS: [&str; 18] = [
     "access.denied",
     "auth.login",
     "auth.login_failed",
@@ -109,6 +109,8 @@ const EVENTS: [&str; 16] = [
     "auth.refresh",
     "auth.refresh_reuse",
     "auth.register",
+    "category.create",
+    "category.update",
     "settings.update",
     "supplier.decision",
     "supplier.update",
@@ -341,6 +343,23 @@ async fn audit_events_are_all_recorded_without_secrets(pool: PgPool) {
     assert_eq!(
         (entry.0.as_str(), entry.1, entry.3),
         ("settings.update", Some(admin_id), ip())
+    );
+
+    let uri = "/api/admin/categories";
+    let (status, created, _) = send(&state, "POST", uri, &admin, json!({"title": "Мебель"})).await;
+    assert_eq!(status, 201);
+    let entry = last(&pool).await;
+    assert_eq!(
+        (entry.0.as_str(), entry.1, entry.3),
+        ("category.create", Some(admin_id), ip())
+    );
+    let uri = format!("{uri}/{}", created["id"]);
+    let (status, _, _) = send(&state, "PATCH", &uri, &admin, json!({"is_active": false})).await;
+    assert_eq!(status, 200);
+    let entry = last(&pool).await;
+    assert_eq!(
+        (entry.0.as_str(), entry.1, entry.3),
+        ("category.update", Some(admin_id), ip())
     );
 
     // Все события плана, и только они, по одному разу.

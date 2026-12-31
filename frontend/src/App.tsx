@@ -6,6 +6,7 @@ import { PAGES, access } from './access';
 import type { PagePath } from './access';
 import { ErrorAlert } from './errors/ErrorAlert';
 import { Audit } from './pages/Audit';
+import { Categories } from './pages/Categories';
 import { Failures } from './pages/Failures';
 import { Home } from './pages/Home';
 import { Login } from './pages/Login';
@@ -29,6 +30,7 @@ const ELEMENTS: Record<PagePath, ReactNode> = {
   '/users': <Users />,
   '/tender-types': <TenderTypes />,
   '/tender-types/:id': <TenderTypeEditor />,
+  '/categories': <Categories />,
   '/settings': <PlatformSettings />,
   '/audit': <Audit />,
   '/errors': <Failures />,

@@ -39,6 +39,8 @@ pub enum ErrorCode {
     TenderTypeNotFound,
     TenderTypeChanged,
     TenderTypeTitleTaken,
+    CategoryNotFound,
+    CategoryTitleTaken,
     SettingsChanged,
     TooManyAttempts,
     InternalError,
@@ -62,7 +64,8 @@ impl ErrorCode {
             Self::RouteNotFound
             | Self::UserNotFound
             | Self::SupplierNotFound
-            | Self::TenderTypeNotFound => StatusCode::NOT_FOUND,
+            | Self::TenderTypeNotFound
+            | Self::CategoryNotFound => StatusCode::NOT_FOUND,
             Self::EmailTaken
             | Self::BinTaken
             | Self::CannotDisableSelf
@@ -73,6 +76,7 @@ impl ErrorCode {
             | Self::StatusChanged
             | Self::TenderTypeChanged
             | Self::TenderTypeTitleTaken
+            | Self::CategoryTitleTaken
             | Self::SettingsChanged => StatusCode::CONFLICT,
             Self::TooManyAttempts => StatusCode::TOO_MANY_REQUESTS,
             Self::InternalError => StatusCode::INTERNAL_SERVER_ERROR,
@@ -254,6 +258,9 @@ impl From<sqlx::Error> for ApiError {
             }
             Some("tender_types_title_nocase") => {
                 Self::from(ErrorCode::TenderTypeTitleTaken).on_field("title", FieldCode::Taken)
+            }
+            Some("categories_title_nocase") => {
+                Self::from(ErrorCode::CategoryTitleTaken).on_field("title", FieldCode::Taken)
             }
             _ if is_unavailable(&error) => {
                 Self::from(ErrorCode::ServiceUnavailable).caused_by(describe(&error))

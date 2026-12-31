@@ -47,6 +47,10 @@ pub enum AuditAction {
     TenderTypeCreate,
     #[serde(rename = "tender_type.update")]
     TenderTypeUpdate,
+    #[serde(rename = "category.create")]
+    CategoryCreate,
+    #[serde(rename = "category.update")]
+    CategoryUpdate,
     #[serde(rename = "settings.update")]
     SettingsUpdate,
 }
@@ -68,6 +72,7 @@ pub enum AuditObject {
     User,
     Supplier,
     TenderType,
+    Category,
     /// Настройки площадки, они одни на всю систему.
     Settings,
 }
@@ -140,7 +145,7 @@ pub struct AuditEvent {
     #[schema(value_type = AuditObject)]
     object_type: String,
     object_id: Option<String>,
-    /// Нынешнее имя пользователя, название компании или типа тендера.
+    /// Нынешнее имя пользователя, название компании, типа тендера или категории.
     object_name: Option<String>,
     ip: Option<String>,
     #[schema(value_type = Object)]
@@ -175,6 +180,7 @@ pub async fn list(
            WHEN 'user' THEN (SELECT full_name FROM users WHERE id = a.object_id::bigint) \
            WHEN 'supplier' THEN (SELECT name FROM suppliers WHERE id = a.object_id::bigint) \
            WHEN 'tender_type' THEN (SELECT title FROM tender_types WHERE id = a.object_id::bigint) \
+           WHEN 'category' THEN (SELECT title FROM categories WHERE id = a.object_id::bigint) \
          END AS object_name \
          FROM audit_log a LEFT JOIN users u ON u.id = a.actor_id WHERE true",
     );

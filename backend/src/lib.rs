@@ -1,6 +1,7 @@
 pub mod admin;
 mod audit;
 pub mod auth;
+mod categories;
 pub mod config;
 pub mod db;
 mod error;

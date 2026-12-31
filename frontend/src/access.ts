@@ -25,6 +25,7 @@ export const PAGES = [
   { path: '/users', title: 'Пользователи', roles: ['admin'], menu: true },
   { path: '/tender-types', title: 'Типы тендеров', roles: ['admin'], menu: 'Настройка' },
   { path: '/tender-types/:id', title: 'Тип тендера', roles: ['admin'], menu: false },
+  { path: '/categories', title: 'Категории закупок', roles: ['admin'], menu: 'Настройка' },
   { path: '/settings', title: 'Настройки площадки', roles: ['admin'], menu: 'Настройка' },
   { path: '/audit', title: 'Журнал', roles: ['admin'], menu: 'Система' },
   { path: '/errors', title: 'Сбои', roles: ['admin'], menu: 'Система' },

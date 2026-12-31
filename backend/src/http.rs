@@ -150,6 +150,14 @@ pub fn router(state: AppState) -> Router {
         .route("/api/admin/errors", get(crate::error_log::list))
         .route("/api/admin/system", get(crate::system::status))
         .route(
+            "/api/admin/categories",
+            get(crate::categories::list).post(crate::categories::create),
+        )
+        .route(
+            "/api/admin/categories/{id}",
+            patch(crate::categories::update),
+        )
+        .route(
             "/api/admin/settings",
             get(crate::settings::get).put(crate::settings::update),
         )
