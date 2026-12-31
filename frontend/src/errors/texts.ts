@@ -30,6 +30,9 @@ export const SERVER_TEXTS = {
   SUPPLIER_ROLE_FIXED: 'Роль поставщика изменить нельзя',
   PROFILE_BLOCKED: 'Профиль заблокирован, изменить его нельзя',
   STATUS_CHANGED: 'Статус уже изменился. Обновите страницу',
+  TENDER_TYPE_NOT_FOUND: 'Тип тендера не найден',
+  TENDER_TYPE_CHANGED: 'Этот тип уже изменил кто-то другой. Откройте его заново и повторите правку',
+  TENDER_TYPE_TITLE_TAKEN: 'Тип с таким названием уже есть',
   TOO_MANY_ATTEMPTS: 'Слишком много неудачных попыток, подождите 15 минут',
   INTERNAL_ERROR: 'Что-то пошло не так на нашей стороне',
   SERVICE_UNAVAILABLE: 'Сервис временно недоступен. Попробуйте через минуту',
@@ -77,6 +80,8 @@ export const FIELD_TEXTS = {
 export const NAMED_FIELD_TEXTS: Partial<Record<`${string}.${keyof typeof FIELD_TEXTS}`, string>> = {
   'full_name.REQUIRED': 'Укажите имя',
   'name.REQUIRED': 'Укажите название компании',
+  'title.REQUIRED': 'Укажите название',
+  'title.TAKEN': SERVER_TEXTS.TENDER_TYPE_TITLE_TAKEN,
   'reason.REQUIRED': 'Укажите причину решения',
   'role.NOT_ALLOWED': 'Выберите роль сотрудника',
   'current_password.WRONG': SERVER_TEXTS.INVALID_CURRENT_PASSWORD,

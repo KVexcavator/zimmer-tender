@@ -99,7 +99,7 @@ async fn login(state: &AppState, email: &str, password: &str) -> (u16, Value, Op
     send(state, "POST", "/api/auth/login", &[], body).await
 }
 
-const EVENTS: [&str; 13] = [
+const EVENTS: [&str; 15] = [
     "access.denied",
     "auth.login",
     "auth.login_failed",
@@ -111,6 +111,8 @@ const EVENTS: [&str; 13] = [
     "auth.register",
     "supplier.decision",
     "supplier.update",
+    "tender_type.create",
+    "tender_type.update",
     "user.create",
     "user.update",
 ];
@@ -302,6 +304,27 @@ async fn audit_events_are_all_recorded_without_secrets(pool: PgPool) {
     assert_eq!(
         (entry.0.as_str(), entry.1, entry.3),
         ("user.update", Some(admin_id), ip())
+    );
+
+    let body = json!({"title": "Товары", "settings": {"description": ""}});
+    let (status, created, _) = send(&state, "POST", "/api/admin/tender-types", &admin, body).await;
+    assert_eq!(status, 201);
+    let entry = last(&pool).await;
+    assert_eq!(
+        (entry.0.as_str(), entry.1, entry.3),
+        ("tender_type.create", Some(admin_id), ip())
+    );
+
+    let uri = format!("/api/admin/tender-types/{}", created["id"]);
+    let body = json!({
+        "title": "Товары", "is_active": false, "version": 1, "settings": {"description": ""}
+    });
+    let (status, _, _) = send(&state, "PUT", &uri, &admin, body).await;
+    assert_eq!(status, 200);
+    let entry = last(&pool).await;
+    assert_eq!(
+        (entry.0.as_str(), entry.1, entry.3),
+        ("tender_type.update", Some(admin_id), ip())
     );
 
     // Все события плана, и только они, по одному разу.

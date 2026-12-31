@@ -17,6 +17,7 @@ pub mod server;
 pub mod storage;
 mod suppliers;
 mod system;
+mod tender_types;
 
 use sqlx::PgPool;
 

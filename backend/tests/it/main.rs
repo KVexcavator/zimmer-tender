@@ -29,3 +29,4 @@ mod seed;
 mod supplier_registration;
 mod supplier_status;
 mod system;
+mod tender_types;

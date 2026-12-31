@@ -26,6 +26,9 @@ use utoipa::{
         crate::audit::list,
         crate::error_log::list,
         crate::system::status,
+        crate::tender_types::list,
+        crate::tender_types::create,
+        crate::tender_types::update,
     ),
     security(("bearer" = [])),
     modifiers(&SecuritySchemes)

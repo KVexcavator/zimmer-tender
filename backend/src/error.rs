@@ -36,6 +36,9 @@ pub enum ErrorCode {
     SupplierRoleFixed,
     ProfileBlocked,
     StatusChanged,
+    TenderTypeNotFound,
+    TenderTypeChanged,
+    TenderTypeTitleTaken,
     TooManyAttempts,
     InternalError,
     ServiceUnavailable,
@@ -55,9 +58,10 @@ impl ErrorCode {
                 StatusCode::UNAUTHORIZED
             }
             Self::Forbidden | Self::PasswordChangeRequired => StatusCode::FORBIDDEN,
-            Self::RouteNotFound | Self::UserNotFound | Self::SupplierNotFound => {
-                StatusCode::NOT_FOUND
-            }
+            Self::RouteNotFound
+            | Self::UserNotFound
+            | Self::SupplierNotFound
+            | Self::TenderTypeNotFound => StatusCode::NOT_FOUND,
             Self::EmailTaken
             | Self::BinTaken
             | Self::CannotDisableSelf
@@ -65,7 +69,9 @@ impl ErrorCode {
             | Self::CannotResetOwnPassword
             | Self::SupplierRoleFixed
             | Self::ProfileBlocked
-            | Self::StatusChanged => StatusCode::CONFLICT,
+            | Self::StatusChanged
+            | Self::TenderTypeChanged
+            | Self::TenderTypeTitleTaken => StatusCode::CONFLICT,
             Self::TooManyAttempts => StatusCode::TOO_MANY_REQUESTS,
             Self::InternalError => StatusCode::INTERNAL_SERVER_ERROR,
             Self::ServiceUnavailable => StatusCode::SERVICE_UNAVAILABLE,
@@ -201,6 +207,9 @@ impl From<sqlx::Error> for ApiError {
             }
             Some("suppliers_bin_key") => {
                 Self::from(ErrorCode::BinTaken).on_field("bin", FieldCode::Taken)
+            }
+            Some("tender_types_title_nocase") => {
+                Self::from(ErrorCode::TenderTypeTitleTaken).on_field("title", FieldCode::Taken)
             }
             _ if is_unavailable(&error) => {
                 Self::from(ErrorCode::ServiceUnavailable).caused_by(describe(&error))

@@ -6,7 +6,7 @@ use axum::{
     http::{HeaderValue, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::{get, patch, post},
+    routing::{get, patch, post, put},
 };
 use serde::Serialize;
 use tower_http::catch_panic::CatchPanicLayer;
@@ -149,6 +149,14 @@ pub fn router(state: AppState) -> Router {
         .route("/api/admin/audit", get(crate::audit::list))
         .route("/api/admin/errors", get(crate::error_log::list))
         .route("/api/admin/system", get(crate::system::status))
+        .route(
+            "/api/admin/tender-types",
+            get(crate::tender_types::list).post(crate::tender_types::create),
+        )
+        .route(
+            "/api/admin/tender-types/{id}",
+            put(crate::tender_types::update),
+        )
         .route("/api/admin/users/{id}", patch(crate::admin::update_user))
         .route(
             "/api/admin/users/{id}/reset-password",
