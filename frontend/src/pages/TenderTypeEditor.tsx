@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
-import { Alert, Box, Button, Card, CardContent, Chip, Divider, FormControlLabel, FormHelperText, MenuItem, Paper, Stack, Switch, TextField, Typography } from '@mui/material';
+import { Alert, Box, Button, Card, CardContent, Divider, FormControlLabel, FormHelperText, MenuItem, Paper, Stack, Switch, TextField, Typography } from '@mui/material';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { TenderTypePreview } from '../TenderTypePreview';
+import { Status } from '../Status';
 import { api } from '../api';
 import { ErrorAlert } from '../errors/ErrorAlert';
 import { fieldText } from '../errors/appError';
@@ -70,7 +71,7 @@ function Editor({ type }: { type: TenderType | null }) {
       <Box><Button component={Link} to={LIST}>← Все типы</Button></Box>
       <Stack direction="row" spacing={2} sx={{ alignItems: 'center' }}>
         <Typography variant="h5" component="h1">{type ? type.title : 'Новый тип тендера'}</Typography>
-        {type && <Chip size="small" label={`Версия ${type.version}`} />}
+        {type && <Status label={`Версия ${type.version}`} />}
       </Stack>
 
       <Section title="Общее">
@@ -113,7 +114,7 @@ const hint = (text: string | undefined, usual?: string) => ({ error: text !== un
 
 function WeightTotal({ stages }: { stages: StageDraft[] }) {
   const total = weightTotal(stages);
-  return <Chip label={weightText(total)} color={total === 100 ? 'success' : 'warning'} />;
+  return <Status label={weightText(total)} tone={total === 100 ? 'success' : 'warning'} />;
 }
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -162,7 +163,7 @@ function Stages({ stages, problem, onChange }: { stages: StageDraft[]; problem: 
   const hasPrice = stages.some((stage) => stage.criteria.some((criterion) => criterion.is_price));
   return (
     <Section title="Этапы">
-      <Typography variant="body2" color="text.secondary">Идут в этом порядке. Веса критериев всех этапов вместе дают 100.</Typography>
+      <Typography variant="body2" color="textSecondary">Идут в этом порядке. Веса критериев всех этапов вместе дают 100.</Typography>
       {stages.map((stage, index) => {
         const path = `settings.stages.${index}`;
         const name = STAGES[stage.kind];
@@ -259,7 +260,7 @@ function Fields({ fields, stages, problem, onChange }: { fields: FieldDraft[]; s
   const available: StageKind[] = stages.map((stage) => stage.kind).filter((kind) => kind !== 'rebid');
   return (
     <Section title="Дополнительные поля">
-      <Typography variant="body2" color="text.secondary">Сведения, которые нужны только в тендерах этого типа. Порядок здесь и есть порядок на экране.</Typography>
+      <Typography variant="body2" color="textSecondary">Сведения, которые нужны только в тендерах этого типа. Порядок здесь и есть порядок на экране.</Typography>
       {fields.map((field, index) => {
         const path = `settings.fields.${index}`;
         const isMissing = field.stage !== null && !available.includes(field.stage);

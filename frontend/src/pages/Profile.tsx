@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Alert, Button, Card, CardContent, Stack, TextField, Typography } from '@mui/material';
-import { StatusChip } from '../StatusChip';
+import { SupplierStatusLabel } from '../Status';
 import { api } from '../api';
 import { ErrorAlert } from '../errors/ErrorAlert';
 import { useForm } from '../errors/useForm';
@@ -55,7 +55,7 @@ export function Profile() {
         <Stack component="form" noValidate spacing={2} onSubmit={submit}>
           <Stack direction="row" spacing={2} sx={{ alignItems: 'center' }}>
             <Typography variant="h5" component="h1">Мой профиль</Typography>
-            <StatusChip status={supplier.status} />
+            <SupplierStatusLabel status={supplier.status} />
           </Stack>
           {supplier.status === 'incomplete' && <Alert severity="info">Заполните компанию и БИН, чтобы пройти аккредитацию.</Alert>}
           {supplier.status === 'pending' && <Alert severity="info">Менеджер проверяет профиль.</Alert>}

@@ -1,5 +1,6 @@
-import { Alert, Button, Chip, Link, Paper, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography } from '@mui/material';
+import { Alert, Button, Link, Paper, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography } from '@mui/material';
 import { Link as RouterLink, useLocation } from 'react-router-dom';
+import { Status } from '../Status';
 import { ErrorAlert } from '../errors/ErrorAlert';
 import { STAGES } from '../tenderType';
 import type { TenderType } from '../tenderType';
@@ -35,12 +36,12 @@ export function TenderTypes() {
                 <TableRow key={id} sx={{ verticalAlign: 'top' }}>
                   <TableCell sx={{ overflowWrap: 'anywhere' }}>
                     <Link component={RouterLink} to={`/tender-types/${id}`}>{title}</Link>
-                    <Typography variant="body2" color="text.secondary">{settings.description}</Typography>
+                    <Typography variant="body2" color="textSecondary">{settings.description}</Typography>
                   </TableCell>
                   <TableCell>{settings.stages.map((stage) => <div key={stage.kind}>{STAGES[stage.kind]}</div>)}</TableCell>
                   <TableCell>{settings.fields.length}</TableCell>
                   <TableCell>{version}</TableCell>
-                  <TableCell><Chip size="small" {...(is_active ? { label: 'Активен', color: 'success' } : { label: 'Отключён' })} /></TableCell>
+                  <TableCell>{is_active ? <Status label="Активен" tone="success" /> : <Status label="Отключён" />}</TableCell>
                 </TableRow>
               ))}
               {types.length === 0 && <TableRow><TableCell colSpan={5}>Типов пока нет</TableCell></TableRow>}

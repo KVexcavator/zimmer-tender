@@ -22,7 +22,7 @@ export function TenderTypePreview({ settings, onClose }: { settings: Settings; o
             <MenuItem value={MANAGER}>Менеджер: карточка тендера</MenuItem>
             {settings.stages.map(({ kind }) => <MenuItem key={kind} value={kind}>Поставщик: {STAGES[kind].toLowerCase()}</MenuItem>)}
           </TextField>
-          <Typography variant="body2" color="text.secondary">
+          <Typography variant="body2" color="textSecondary">
             Поля можно заполнить для пробы, данные никуда не отправляются. Общие для всех тендеров сведения и цены по позициям здесь не показаны.
           </Typography>
           <TenderFields fields={fields} values={values} onChange={(key, value) => setValues((current) => ({ ...current, [key]: value }))} />

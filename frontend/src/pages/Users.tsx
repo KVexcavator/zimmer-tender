@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { Button, Chip, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, MenuItem, Paper, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography } from '@mui/material';
+import { Button, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, MenuItem, Paper, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography } from '@mui/material';
 import { ROLE_LABELS } from '../access';
 import type { Role } from '../access';
+import { Status } from '../Status';
 import { api } from '../api';
 import { clientError } from '../errors/appError';
 import { ErrorAlert } from '../errors/ErrorAlert';
@@ -58,8 +59,8 @@ export function Users() {
                 <TableCell>{ROLE_LABELS[user.role]}</TableCell>
                 <TableCell>
                   {user.is_active
-                    ? <Chip size="small" color="success" label="Активен" />
-                    : <Chip size="small" label="Отключён" />}
+                    ? <Status label="Активен" tone="success" />
+                    : <Status label="Отключён" />}
                   {user.is_active && user.must_change_password && <Typography variant="caption" sx={{ display: 'block' }}>Ждёт смены пароля</Typography>}
                 </TableCell>
                 <TableCell>

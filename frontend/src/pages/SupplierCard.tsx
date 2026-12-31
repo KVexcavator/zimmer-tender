@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { Button, Card, CardContent, Dialog, DialogActions, DialogContent, DialogTitle, Stack, TextField, Typography } from '@mui/material';
 import { Link, useParams } from 'react-router-dom';
-import { StatusChip } from '../StatusChip';
+import { SupplierStatusLabel } from '../Status';
 import { api } from '../api';
 import { ErrorAlert } from '../errors/ErrorAlert';
 import { useForm } from '../errors/useForm';
@@ -37,7 +37,7 @@ export function SupplierCard() {
           <Stack spacing={2}>
             <Stack direction="row" spacing={2} sx={{ alignItems: 'center' }}>
               <Typography variant="h5" component="h1">{supplier.name ?? 'Компания не указана'}</Typography>
-              <StatusChip status={supplier.status} />
+              <SupplierStatusLabel status={supplier.status} />
             </Stack>
             {rows.map(([label, value]) => (
               <Typography key={label}><b>{label}:</b> {value || '—'}</Typography>

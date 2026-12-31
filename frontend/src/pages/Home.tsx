@@ -1,6 +1,6 @@
 import { Alert, Button, Card, CardContent, Stack, Typography } from '@mui/material';
 import { Link } from 'react-router-dom';
-import { StatusChip } from '../StatusChip';
+import { SupplierStatusLabel } from '../Status';
 import { ROLE_LABELS } from '../access';
 import { ErrorAlert } from '../errors/ErrorAlert';
 import { useSession } from '../session';
@@ -19,7 +19,7 @@ export function Home() {
           <Typography variant="h5" component="h1">Добро пожаловать, {me.full_name}</Typography>
           <Typography>Роль: {ROLE_LABELS[me.role]}</Typography>
           <ErrorAlert error={error} onRetry={reload} />
-          {supplier && <StatusChip status={supplier.status} />}
+          {supplier && <SupplierStatusLabel status={supplier.status} />}
           {supplier?.status === 'incomplete' && (
             <Alert severity="info" action={<Button component={Link} to="/profile" color="inherit" size="small">Заполнить</Button>}>
               Заполните компанию и БИН, чтобы пройти аккредитацию.

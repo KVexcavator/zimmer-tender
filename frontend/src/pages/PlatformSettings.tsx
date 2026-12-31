@@ -51,7 +51,7 @@ function SettingsForm({ initial }: { initial: Settings }) {
           {SETTING_NAMES.map((name) => (
             <Box key={name}>
               <TextField fullWidth label={SETTINGS[name].title} {...field(name)} slotProps={{ htmlInput: { inputMode: 'numeric' } }} />
-              <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>{SETTINGS[name].hint}</Typography>
+              <Typography variant="body2" color="textSecondary" sx={{ mt: 0.5 }}>{SETTINGS[name].hint}</Typography>
             </Box>
           ))}
           <ErrorAlert error={error} />

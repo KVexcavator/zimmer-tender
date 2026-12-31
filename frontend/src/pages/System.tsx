@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Button, Chip, Link, Paper, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography } from '@mui/material';
+import { Alert, Button, Link, Paper, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography } from '@mui/material';
 import { Link as RouterLink } from 'react-router-dom';
+import { Status } from '../Status';
 import { api } from '../api';
 import { ErrorAlert } from '../errors/ErrorAlert';
 import { isFailure } from '../errors/appError';
@@ -63,7 +64,7 @@ export function System() {
             </Typography>
           )}
           <ErrorAlert error={checked.error} />
-          <Typography variant="body2" color="text.secondary">Проверено {formatTime(checked.at)} (UTC+5), обновляется само каждые 10 секунд</Typography>
+          <Typography variant="body2" color="textSecondary">Проверено {formatTime(checked.at)} (UTC+5), обновляется само каждые 10 секунд</Typography>
         </>
       )}
     </Stack>
@@ -111,7 +112,7 @@ function PartRow({ part: { title, ok, note, service } }: { part: Part }) {
     <TableRow>
       <TableCell>{title}</TableCell>
       <TableCell>
-        <Chip size="small" {...(ok === null ? { label: 'Неизвестно' } : ok ? { label: 'Работает', color: 'success' } : { label: 'Не работает', color: 'error' })} />
+        {ok === null ? <Status label="Неизвестно" /> : ok ? <Status label="Работает" tone="success" /> : <Status label="Не работает" tone="error" />}
       </TableCell>
       <TableCell>
         {note}

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, MenuItem, Paper, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography } from '@mui/material';
 import { Link as RouterLink } from 'react-router-dom';
-import { StatusChip } from '../StatusChip';
+import { SupplierStatusLabel } from '../Status';
 import { ErrorAlert } from '../errors/ErrorAlert';
 import { STATUSES } from '../supplier';
 import type { Supplier, SupplierStatus } from '../supplier';
@@ -44,7 +44,7 @@ export function Suppliers() {
                 </TableCell>
                 <TableCell>{supplier.bin ?? '—'}</TableCell>
                 <TableCell>{supplier.user_name}<br />{supplier.user_email}</TableCell>
-                <TableCell><StatusChip status={supplier.status} /></TableCell>
+                <TableCell><SupplierStatusLabel status={supplier.status} /></TableCell>
               </TableRow>
             ))}
             {shown.length === 0 && <TableRow><TableCell colSpan={4}>Поставщиков нет</TableCell></TableRow>}

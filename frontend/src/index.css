@@ -1,4 +1,4 @@
-/* Оформление задаёт тема Material UI в main.tsx. */
+/* Оформление задаёт theme.ts. */
 :root {
   color-scheme: light;
 }

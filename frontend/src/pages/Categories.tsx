@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { Button, Chip, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, Paper, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography } from '@mui/material';
+import { Button, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, Paper, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography } from '@mui/material';
+import { Status } from '../Status';
 import { api } from '../api';
 import { ErrorAlert } from '../errors/ErrorAlert';
 import { useForm, useRequest } from '../errors/useForm';
@@ -40,7 +41,7 @@ export function Categories() {
             {categories.map((category) => (
               <TableRow key={category.id}>
                 <TableCell sx={{ overflowWrap: 'anywhere' }}>{category.title}</TableCell>
-                <TableCell><Chip size="small" {...(category.is_active ? { label: 'Активна', color: 'success' } : { label: 'Отключена' })} /></TableCell>
+                <TableCell>{category.is_active ? <Status label="Активна" tone="success" /> : <Status label="Отключена" />}</TableCell>
                 <TableCell>
                   <Button size="small" onClick={() => setAction({ kind: 'edit', category })}>Переименовать</Button>
                   <Button size="small" color={category.is_active ? 'error' : 'success'} onClick={() => setAction({ kind: 'toggle', category })}>
