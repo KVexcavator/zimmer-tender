@@ -15,6 +15,8 @@ import { Profile } from './pages/Profile';
 import { SupplierCard } from './pages/SupplierCard';
 import { Suppliers } from './pages/Suppliers';
 import { HealthOnly, System } from './pages/System';
+import { TenderTypeEditor } from './pages/TenderTypeEditor';
+import { TenderTypes } from './pages/TenderTypes';
 import { Users } from './pages/Users';
 import { useSession } from './session';
 
@@ -24,6 +26,8 @@ const ELEMENTS: Record<PagePath, ReactNode> = {
   '/suppliers': <Suppliers />,
   '/suppliers/:id': <SupplierCard />,
   '/users': <Users />,
+  '/tender-types': <TenderTypes />,
+  '/tender-types/:id': <TenderTypeEditor />,
   '/audit': <Audit />,
   '/errors': <Failures />,
   '/status': <System />,

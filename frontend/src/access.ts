@@ -20,6 +20,8 @@ export const PAGES = [
   { path: '/suppliers', title: 'Поставщики', roles: ['manager', 'admin'], menu: true },
   { path: '/suppliers/:id', title: 'Карточка поставщика', roles: ['manager', 'admin'], menu: false },
   { path: '/users', title: 'Пользователи', roles: ['admin'], menu: true },
+  { path: '/tender-types', title: 'Типы тендеров', roles: ['admin'], menu: true },
+  { path: '/tender-types/:id', title: 'Тип тендера', roles: ['admin'], menu: false },
   { path: '/audit', title: 'Журнал', roles: ['admin'], menu: true },
   { path: '/errors', title: 'Сбои', roles: ['admin'], menu: true },
   { path: '/status', title: 'Состояние', roles: ['admin'], menu: true },

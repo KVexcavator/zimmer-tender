@@ -26,7 +26,7 @@ export function Layout() {
                 to={page.path}
                 end
                 color="inherit"
-                sx={{ '&.active': { textDecoration: 'underline' } }}
+                sx={{ px: 0.75, minWidth: 0, '&.active': { textDecoration: 'underline' } }}
               >
                 {page.title}
               </Button>
