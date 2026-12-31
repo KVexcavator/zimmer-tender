@@ -3,6 +3,7 @@ import type { FormEvent } from 'react';
 import { Button, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, MenuItem, Paper, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography } from '@mui/material';
 import { ROLE_LABELS } from '../access';
 import type { Role } from '../access';
+import { PasswordField } from '../PasswordField';
 import { Status } from '../Status';
 import { api } from '../api';
 import { clientError } from '../errors/appError';
@@ -127,7 +128,7 @@ function UserDialog({ user, onClose, onDone }: DialogProps<User | null>) {
               ))}
             </TextField>
             {!user && (
-              <TextField required label="Первый пароль" {...field('password', 'Не короче 8 символов. При первом входе сотрудник сменит его.')} slotProps={{ htmlInput: { autoComplete: 'off' } }} />
+              <PasswordField label="Первый пароль" {...field('password', 'Не короче 8 символов. При первом входе сотрудник сменит его.')} autoComplete="new-password" />
             )}
           </Stack>
         </DialogContent>

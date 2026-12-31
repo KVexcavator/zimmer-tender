@@ -25,17 +25,20 @@ export function Layout() {
     <Box sx={{ display: 'flex', minHeight: '100vh' }}>
       {hasMenu && <MainMenu entries={entries} open={menuOpen} onClose={() => setMenuOpen(false)} />}
       <Box sx={{ flexGrow: 1, minWidth: 0 }}>
-        <AppBar position="static" color="inherit" elevation={0} sx={{ borderBottom: 1, borderColor: 'divider' }}>
-          <Toolbar sx={{ gap: 1 }}>
-            {hasMenu && (
-              <IconButton edge="start" aria-label="Открыть меню" aria-expanded={menuOpen} onClick={() => setMenuOpen(true)} sx={{ display: { md: 'none' } }}>
-                <MenuIcon />
-              </IconButton>
-            )}
-            <Box sx={{ flexGrow: 1 }}>{!hasMenu && <Brand />}</Box>
-            {me && <UserMenu me={me} busy={busy} onLogout={() => run(logout())} />}
-          </Toolbar>
-        </AppBar>
+        {/* На странице входа название уже есть в карточке. */}
+        {pathname !== '/login' && (
+          <AppBar position="static" color="inherit" elevation={0} sx={{ borderBottom: 1, borderColor: 'divider' }}>
+            <Toolbar sx={{ gap: 1 }}>
+              {hasMenu && (
+                <IconButton edge="start" aria-label="Открыть меню" aria-expanded={menuOpen} onClick={() => setMenuOpen(true)} sx={{ display: { md: 'none' } }}>
+                  <MenuIcon />
+                </IconButton>
+              )}
+              <Box sx={{ flexGrow: 1 }}>{!hasMenu && <Brand />}</Box>
+              {me && <UserMenu me={me} busy={busy} onLogout={() => run(logout())} />}
+            </Toolbar>
+          </AppBar>
+        )}
         <Container component="main" maxWidth="lg" sx={{ py: 4 }}>
           {me && error && <Box sx={{ mb: 2 }}><ErrorAlert title={LOGOUT_FAILED} error={error} /></Box>}
           {/* На странице состояния видно больше, полоса там лишняя. */}

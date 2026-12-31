@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { Alert, Button, Card, CardContent, Stack, TextField, Typography } from '@mui/material';
+import { Alert, Button, Card, CardContent, Stack, Typography } from '@mui/material';
 import { useNavigate } from 'react-router-dom';
+import { PasswordField } from '../PasswordField';
 import { api } from '../api';
 import { ErrorAlert } from '../errors/ErrorAlert';
 import { CLIENT_TEXTS } from '../errors/texts';
@@ -40,9 +41,9 @@ export function Password() {
           {forced && <Alert severity="warning">Пароль временный. Задайте свой, чтобы продолжить работу.</Alert>}
           <ErrorAlert error={error} />
           {changed && <Alert severity="success">Пароль изменён, остальные сессии завершены</Alert>}
-          <TextField required type="password" label={forced ? 'Временный пароль' : 'Текущий пароль'} {...field('current_password')} slotProps={{ htmlInput: { autoComplete: 'current-password' } }} />
-          <TextField required type="password" label="Новый пароль" {...field('password', 'Не короче 8 символов')} slotProps={{ htmlInput: { autoComplete: 'new-password', minLength: 8 } }} />
-          <TextField required type="password" label="Новый пароль ещё раз" {...field('repeat')} error={mismatch} helperText={mismatch ? CLIENT_TEXTS.PASSWORDS_DIFFER : undefined} slotProps={{ htmlInput: { autoComplete: 'new-password' } }} />
+          <PasswordField label={forced ? 'Временный пароль' : 'Текущий пароль'} {...field('current_password')} autoComplete="current-password" />
+          <PasswordField label="Новый пароль" {...field('password', 'Не короче 8 символов')} autoComplete="new-password" minLength={8} />
+          <PasswordField label="Новый пароль ещё раз" {...field('repeat')} error={mismatch} helperText={mismatch ? CLIENT_TEXTS.PASSWORDS_DIFFER : undefined} autoComplete="new-password" />
           <Button type="submit" variant="contained" disabled={busy || mismatch}>Сменить пароль</Button>
         </Stack>
       </CardContent>
