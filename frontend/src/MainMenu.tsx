@@ -49,9 +49,9 @@ function Content({ entries, onClose }: { entries: MenuEntry[]; onClose?: () => v
   const groups = entries.flatMap((entry) => (entry.pages ? [entry] : []));
   return (
     <Box component="nav" aria-label="Основное меню" sx={{ px: 1.5, pb: 2 }}>
-      <Stack direction="row" sx={{ pl: 1.5, height: 64, alignItems: 'center', justifyContent: 'space-between' }}>
+      <Stack direction="row" sx={{ px: 1.5, height: 64, whiteSpace: 'nowrap', alignItems: 'center', justifyContent: 'space-between' }}>
         <Brand />
-        {onClose && <IconButton aria-label="Закрыть меню" title="Закрыть меню" onClick={onClose}><Close /></IconButton>}
+        {onClose && <IconButton edge="end" aria-label="Закрыть меню" title="Закрыть меню" onClick={onClose}><Close /></IconButton>}
       </Stack>
       <Items pages={single} onSelect={onClose} />
       {groups.map(({ title, pages }) => <Items key={title} title={title} pages={pages} onSelect={onClose} />)}
