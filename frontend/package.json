@@ -2,6 +2,11 @@
   "name": "frontend",
   "private": true,
   "version": "0.0.0",
+  "author": {
+    "name": "kvexcavator",
+    "email": "kvronin@gmail.com",
+    "url": "https://t.me/kvexcavator"
+  },
   "type": "module",
   "scripts": {
     "dev": "vite",
